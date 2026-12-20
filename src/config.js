@@ -13,6 +13,7 @@ export function turnBudgets(values = {}) {
     return n;
   };
   return {
+    // pi_host.request_cancel waits up to 45 s for cleanup. Allow time for the HTTP reply.
     cancelTimeoutMs: ms('cancelTimeoutMs', 50000),
     receiptTimeoutMs: ms('receiptTimeoutMs', 45000),
     queueTimeoutMs: ms('queueTimeoutMs', 300000),

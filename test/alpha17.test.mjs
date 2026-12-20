@@ -80,3 +80,29 @@ test('failure after a delta does not turn partial output into success',async t=>
   await assert.rejects(g.next(),/failed/);
 });
 
+test('coalesced SSE frames and split UTF-8 keep order and emit the final suffix once', async t => {
+  const wire = new TextEncoder().encode((text('雪') + text('山') + finish('雪山。')).replaceAll('\n', '\r\n'));
+  const cut = wire.indexOf(0xe9) + 1;
+  assert.ok(cut > 0);
+  t.mock.method(globalThis, 'fetch', async () => new Response(new ReadableStream({ start(c) {
+    c.enqueue(wire.slice(0, cut));
+    c.enqueue(wire.slice(cut));
+    c.close();
+  }})));
+  const events = await collect(adapter().stream(options));
+  assert.deepEqual(events.filter(e => e.type === 'text-delta').map(e => e.text), ['雪', '山', '。']);
+  assert.equal(events.at(-1).reason.kind, 'stop');
+});
+
+test('an unconfirmed tool in the same network chunk as done is never dispatched', async t => {
+  const wire = frame('invoke', {turn_id:'owned', request_id:'r', command:'read', params:{}}) + finish('invalid');
+  t.mock.method(globalThis, 'fetch', async url => url.endsWith('/cancel')
+    ? Response.json({cancelled:true, status:'interrupted', released:true})
+    : new Response(wire, {headers:{'x-muse-turn-id':'owned'}}));
+  const events = [];
+  await assert.rejects(async () => {
+    for await (const ev of adapter().stream(options)) events.push(ev);
+  }, /missing tool receipts/);
+  assert.equal(events.some(e => e.type === 'tool-call-delta' || e.type === 'finish'), false);
+});
+

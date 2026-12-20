@@ -30,6 +30,7 @@ function step(command, args, { cwd, env = process.env, label } = {}) {
  * directory it created so the operator can retry cleanly.
  */
 export function installBridge({ home, backendDir, python = 'python', installDeps = true, version = '0.0.0' }) {
+  if (process.platform !== 'win32') throw new Error('内置桥需要 Windows 用户 DPAPI 加密账号，当前平台不支持安装。');
   const source = vendorDir();
   if (!existsSync(join(source, 'app.py')) || !existsSync(join(source, 'requirements.txt'))) {
     throw new Error(`内置桥源码不完整：${source}`);

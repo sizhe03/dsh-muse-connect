@@ -4,6 +4,7 @@
   "description": "Use a signed-in personal Muse account as a model provider in DeepSeek Harness, with DSH executing its own tools through the Muse device-node bridge.",
   "author": "sizhe03",
   "license": "MIT",
+  "os": ["win32"],
   "repository": {
     "type": "git",
     "url": "git+https://github.com/sizhe03/dsh-muse-connect.git"

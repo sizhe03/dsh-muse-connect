@@ -12,15 +12,16 @@ const ENV_KEYS = [
 ];
 
 export function defaultChromium(env = process.env) {
+  const roots = [...new Set([
+    env.ProgramW6432, env.ProgramFiles || 'C:\\Program Files',
+    env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)', env.LOCALAPPDATA,
+  ].filter(Boolean))];
   const candidates = [
-    env.MUSE2API_CHROMIUM,
-    env.MUSE_CONNECT_CHROMIUM,
-    'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
-    'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
-    'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
-    'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
-  ].filter(Boolean);
-  return candidates.find(p => existsSync(p)) || candidates[0] || '';
+    env.MUSE2API_CHROMIUM, env.MUSE_CONNECT_CHROMIUM,
+    ...roots.map(root => join(root, 'Google', 'Chrome', 'Application', 'chrome.exe')),
+    ...roots.map(root => join(root, 'Microsoft', 'Edge', 'Application', 'msedge.exe')),
+  ];
+  return candidates.find(p => p && statSync(p, { throwIfNoEntry: false })?.isFile()) || '';
 }
 
 /** Build the environment consumed by the patched muse2api checkout. */

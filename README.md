@@ -10,6 +10,7 @@
   <img src="https://img.shields.io/badge/DeepSeek%20Harness-provider-2f6fed" alt="DeepSeek Harness provider">
   <img src="https://img.shields.io/badge/version-0.2.0--alpha.21-orange" alt="version 0.2.0-alpha.21">
   <img src="https://img.shields.io/badge/status-Alpha-orange" alt="Alpha">
+  <img src="https://img.shields.io/badge/platform-Windows-0078D4" alt="仅支持 Windows">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="MIT license">
 </p>
 
@@ -23,6 +24,8 @@
 
 > [!WARNING]
 > **优先使用小号或专门测试账号，大号不建议使用。** 这是 Alpha 版本，依赖非官方个人版 Muse 网页设备协议。普通聊天、长回合、工具调用和媒体生成都可能消耗额度，服务端也可能限流、限制账号或改变协议。
+
+**仅支持 Windows。** 内置桥使用当前 Windows 用户的 DPAPI 保护账号文件。需要 Chrome 或 Edge，以及 Python 3.11–3.15。Node.js 版本要求与 DSH 0.3.0-rc.4 一致（`^24.22.3 || >=26.13.1`）。
 
 > [!NOTE]
 > 本插件与同一作者的 [dsh-muse-media](https://github.com/sizhe03/dsh-muse-media) 面向不同场景。dsh-muse-media 是显式图片和视频工具，本插件是 Muse 对话模型 provider。两者应安装在独立 profile。
@@ -217,7 +220,7 @@ node .\run.mjs bridge start    # 再次启动
 node .\run.mjs bridge env      # 除密钥外的桥环境
 ```
 
-`bridge start` 在后台启动 `uvicorn app:app`，PID 写入 `$MUSE_CONNECT_HOME/bridge.pid`，日志追加到 `bridge.log`。Alpha.20 将桥密钥明文写入 `.env`。Alpha.21 托管桥在启动时通过进程环境接收密钥，重新执行 `init` 会清除旧的 `MUSE2API_KEY` 配置行。旧安装不会自动迁移。请限制数据目录的访问权限。Windows 默认配置的 `provider.json` 保存 DPAPI 加密记录。`--plain` 只用于没有 DPAPI 的调试环境。
+`bridge start` 在后台启动 `uvicorn app:app`，PID 写入 `$MUSE_CONNECT_HOME/bridge.pid`，日志追加到 `bridge.log`。Alpha.20 将桥密钥明文写入 `.env`。Alpha.21 托管桥在启动时通过进程环境接收密钥，重新执行 `init` 会清除旧的 `MUSE2API_KEY` 配置行。旧安装不会自动迁移。请限制数据目录的访问权限。Windows 默认配置的 `provider.json` 保存 DPAPI 加密记录。`--plain` 仅用于调试插件密钥，账号文件仍要求 Windows DPAPI。
 
 已有自行准备的 patched 桥检出时，仍可手动运行 `init --backend <dir> --python <venv-python>` 接管，不复制内置源码。
 
@@ -259,12 +262,14 @@ dsh plugin --profile muse-connect add https://github.com/sizhe03/dsh-muse-connec
 | `apiKeyProtected` / `MUSE_CONNECT_BRIDGE_KEY` | 无 | 与 muse2api `MUSE2API_KEY` 一致；默认 Windows DPAPI 保护，环境变量可覆盖。旧版明文 `apiKey` 仍可读取，重新 `init` 后迁移 |
 | `backendDir` / `--backend` | `bridge install` 设为 `$MUSE_CONNECT_HOME/bridge/muse2api` | 已包含 pi-native 集成与依赖的 muse2api 目录 |
 | `pythonPath` / `--python` | `<backendDir>\venv\Scripts\python.exe` | 运行桥的 Python |
+| `chromiumPath` / `--chromium` | 自动查找 Chrome 或 Edge | 可指定浏览器可执行文件的绝对路径。登录脚本可用 `--chrome` 或 `MUSE_CONNECT_CHROME` 单独指定 |
 | `cdpPort` / `--cdp-port` | `19220` | 隔离桥使用的 Chrome DevTools 端口 |
 | `provider` | `muse` | DSH provider 路由 |
 | `displayName` | `Muse（个人版）` | 设置页显示名 |
 | `nodeId` | `dsh-muse-connect` | 每轮附加时间后缀避免冲突 |
 | `nodeDisplayName` | `DSH Muse Connect` | Muse 设备列表中显示名 |
 | `receiptTimeoutMs` | `45000` | 每个工具结果等待网关确认的独立时限 |
+| `cancelTimeoutMs` | `50000` | 立即发起取消，最多等待 50 秒确认。桥端默认最多等待 45 秒清理回合，收到回执即返回 |
 | `maxToolResultChars` | `64000` | 单次工具结果的字符预算，超出时标注并保留首尾 |
 | `queueTimeoutMs` | `300000` | 等待本地桥接受请求的总预算，含账号排队 |
 | `idleTimeoutMs` | `180000` | 接受后无有效进展上限，心跳和警告不续期 |
@@ -301,8 +306,8 @@ npm run test:offline     # 真实 DSH headless + 本地脚本化 pi-native 替�
 ## Alpha 限制
 
 - 当前模型目录只返回 `auto/auto`，实际底层是 Spark 还是 Wonder、免费或付费套餐、额度扣减均未由网关暴露。
-- 文本在整轮完成后一次交给 DSH，不是逐 token 透传；思考链、用量统计、推理回放未实现。
-- 工具审批由 DSH 正常流程决定；headless 使用测试机器应答器验证允许与拒绝，图形界面的真实点击审批仍待 DSH Web 验收。
+- 主对话随正文增量流式输出。辅助请求在整轮完成后交付，命令行的 JSON 输出也可能合并显示。思考链、用量统计和推理回放尚未实现。
+- 工具审批由 DSH 控制。早期 DSH Web 实测覆盖了允许一次和拒绝，Alpha.21 未重测图形审批。
 - 单账号；已验证两个并发会话排队和同一回合多个工具顺序调用。真实 Muse 未按提示把两次 read 作为并行 invoke 同时发出；适配器对“首个结果返回前已排队两个 invoke”的行为由自动测试覆盖。Alpha.21 已在 DSH Web 正文生成时点击停止并确认下一轮可用，桥崩溃恢复本版未重测，尚不支持自动更新或原地升级；重新安装需使用新的数据目录。Alpha.20 的 DPAPI 只保护插件密钥记录，账号文件加密需要 Alpha.21 新桥。
 - 个人版设备节点依赖第三方逆向实现，Alpha 不应替换日常安装。
 

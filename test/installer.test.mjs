@@ -8,6 +8,16 @@ import { vendorDir, venvPython, installBridge, BRIDGE_SOURCE } from '../src/inst
 
 const sha256 = file => createHash('sha256').update(readFileSync(file)).digest('hex').toUpperCase();
 
+test('Windows-only install is declared and rejects unsupported hosts before writing', () => {
+  const metadata = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  assert.deepEqual(metadata.os, ['win32']);
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+  try {
+    Object.defineProperty(process, 'platform', { value: 'linux' });
+    assert.throws(() => installBridge({}), /Windows.*DPAPI/);
+  } finally { Object.defineProperty(process, 'platform', platform); }
+});
+
 test('vendored bridge snapshot is complete, pinned and free of runtime credentials', () => {
   const dir = vendorDir();
   const expected = {

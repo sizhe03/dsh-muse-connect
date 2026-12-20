@@ -5,7 +5,23 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { protectSecret, unprotectSecret, DPAPI_SCHEMA } from '../src/dpapi.js';
 import { loadConfig } from '../src/config.js';
-import { rotateBridgeLog, tailFile, bridgeEnv, upsertEnv, writeBridgeEnv, pidAlive } from '../src/bridge.js';
+import { defaultChromium, rotateBridgeLog, tailFile, bridgeEnv, upsertEnv, writeBridgeEnv, pidAlive } from '../src/bridge.js';
+
+test('browser discovery covers user installs, custom system roots and explicit overrides', t => {
+  const root = mkdtempSync(join(tmpdir(), 'muse-browser-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const env = { ProgramFiles: join(root, 'Programs'), 'ProgramFiles(x86)': join(root, 'Programs x86'), LOCALAPPDATA: join(root, 'Local') };
+  assert.equal(defaultChromium(env), '');
+  const edge = join(env.ProgramFiles, 'Microsoft', 'Edge', 'Application');
+  mkdirSync(edge, { recursive: true });
+  writeFileSync(join(edge, 'msedge.exe'), '');
+  assert.equal(defaultChromium(env), join(edge, 'msedge.exe'));
+  const chrome = join(env.LOCALAPPDATA, 'Google', 'Chrome', 'Application');
+  mkdirSync(chrome, { recursive: true });
+  writeFileSync(join(chrome, 'chrome.exe'), '');
+  assert.equal(defaultChromium(env), join(chrome, 'chrome.exe'));
+  assert.equal(defaultChromium({ ...env, MUSE_CONNECT_CHROMIUM: join(edge, 'msedge.exe') }), join(edge, 'msedge.exe'));
+});
 
 test('DPAPI protects and unprotects the bridge key without storing plaintext', () => {
   if (process.platform !== 'win32') return;

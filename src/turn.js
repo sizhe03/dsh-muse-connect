@@ -167,7 +167,7 @@ export class MuseTurn {
         const reader = res.body.getReader();
         const decoder = new TextDecoder();
         let buffer = '', eventName = '', dataLines = [];
-        const frame = async () => {
+        const frame = () => {
           if (!dataLines.length) { eventName = ''; return; }
           const raw = dataLines.join('\n'); dataLines = []; const type = eventName || 'message'; eventName = '';
           let data; try { data = JSON.parse(raw); } catch { return; }
@@ -257,12 +257,12 @@ export class MuseTurn {
             while ((i = buffer.indexOf('\n')) >= 0) {
               let line = buffer.slice(0, i); buffer = buffer.slice(i + 1);
               if (line.endsWith('\r')) line = line.slice(0, -1);
-              if (line === '') await frame();
+              if (line === '') frame();
               else if (line.startsWith('event:')) eventName = line.slice(6).trim();
               else if (line.startsWith('data:')) dataLines.push(line.slice(5).trimStart());
             }
           }
-          await frame();
+          frame();
         } finally {
           try { reader.releaseLock(); } catch {}
         }
