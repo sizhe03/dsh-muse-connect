@@ -8,7 +8,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/DeepSeek%20Harness-provider-2f6fed" alt="DeepSeek Harness provider">
-  <img src="https://img.shields.io/badge/version-0.2.0--alpha.20-orange" alt="version 0.2.0-alpha.20">
+  <img src="https://img.shields.io/badge/version-0.2.0--alpha.21-orange" alt="version 0.2.0-alpha.21">
   <img src="https://img.shields.io/badge/status-Alpha-orange" alt="Alpha">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="MIT license">
 </p>
@@ -72,7 +72,7 @@
 
 ## 与 dsh-muse-media 的区别
 
-| 项目 | dsh-muse-media | dsh-muse-connect Alpha.20 |
+| 项目 | dsh-muse-media | dsh-muse-connect Alpha.21 |
 | --- | --- | --- |
 | DSH 角色 | 提供 muse_connect_image 和 muse_connect_video 工具 | 注册 muse 模型 provider |
 | 触发方式 | 明确提交图片或视频任务 | 选中 Muse 后，普通对话也会发送给 Muse |
@@ -90,7 +90,7 @@ dsh-muse-media 的 README、安装包和账号配置不要被本插件覆盖。�
   <code>https://raw.githubusercontent.com/sizhe03/dsh-muse-connect/main/market/index.json</code>
 </p>
 
-DSH 官方安装包目前不预置第三方索引。添加后，Discover 会显示本插件的 Alpha.20 卡片，安装前仍会展示 npm 来源和版本确认。只添加你信任的索引源。
+DSH 官方安装包目前不预置第三方索引。添加后，Discover 会显示本插件的版本卡片，安装前仍会展示 npm 来源和版本确认。只添加你信任的索引源。
 
 ## 风险与使用边界
 
@@ -103,15 +103,19 @@ DSH 官方安装包目前不预置第三方索引。添加后，Discover 会显�
 - 看到超时、断桥或“已生成”的文字承诺时，先检查实际工具结果和输出目录，再决定是否重试。
 - 请为 Muse Connect 使用独立 profile，保留日常环境中 dsh-muse-media 的安装和账号配置。
 
-## Alpha.21 本地修订（尚未发布）
+## Alpha.21 账号保护与回合修复
 
 ### 账号与升级
 
 - 新桥用 Windows 当前用户 DPAPI 加密整个 `data/accounts.json`，包括 Cookie 与代理信息。关闭插件密钥的 DPAPI 选项不会关闭账号文件加密。登录脚本打开隔离的无痕窗口。
-- 旧桥必须先停止。新装用户直接登录小号即可。已有账号如需迁移，请在同一 Windows 用户下安装新桥，首次启动前把旧桥的 `data/accounts.json` 移入新桥的 `data` 目录。请勿让两个桥同时使用同一账号文件或在旧桥里打开新格式。新桥读取旧数组后先验证加密结果，再原子替换，迁移失败保留原文件。旧安装不会由插件远程升级。
+- 新用户按下方安装步骤启动桥并登录小号。升级时请先停止旧桥，另选新的 `MUSE_CONNECT_HOME` 目录。建议在新桥重新登录。迁移已有账号时，请用同一 Windows 用户安装新桥，安装命令去掉 `--start`，首次启动前把旧桥的 `bridge/muse2api/data/accounts.json` 移入新桥相同位置，再执行 `node .\run.mjs bridge start`。请勿让两个桥同时使用同一账号文件或在旧桥里打开新格式。新桥读取旧数组后先验证加密结果，再原子替换，迁移失败保留原文件。旧安装不会由插件远程升级。
 - 遇到损坏文件或 Windows 用户不匹配时，停止加载，保留原文件。可用原用户恢复加密备份，或改用新目录重新登录。不要复制旧的明文备份、浏览器数据或 `.env`。旧目录和历史备份不会被自动清理。
 - 仅在账号空闲时移除，操作不注销网站会话，也不清除旧浏览器资料及其他备份。DPAPI 不防同一用户下的恶意进程，使用时会话仍在内存中。优先使用小号，不建议大号。
 - Python 依赖由 `requirements.in` 生成，安装只接受 `requirements.txt` 中固定版本、匹配 SHA-256 的 wheel。安装器只复制列出的桥文件。托管桥关闭上游自更新和仓库推送。
+
+### 实测范围
+
+Windows 和 DSH 0.3.0-rc.4 隔离实测通过。真实编程示例收到 7 次工具确认，测试从两项失败逐步修复到全部通过。网页正文输出时点击「停止生成」后，桥确认取消，同一会话的下一条随机回执正确。独立的图片和视频回合分别保存了 2288 × 1088 WebP 和 5 秒 1280 × 720 MP4。回执、字节数和 SHA-256 均匹配，文件完整解码通过。单次结果不代表每次请求的耗时或成功率。
 
 ### 回合与日志
 
@@ -213,7 +217,7 @@ node .\run.mjs bridge start    # 再次启动
 node .\run.mjs bridge env      # 除密钥外的桥环境
 ```
 
-`bridge start` 在后台启动 `uvicorn app:app`，PID 写入 `$MUSE_CONNECT_HOME/bridge.pid`，日志追加到 `bridge.log`。已发布的 Alpha.20 将桥密钥明文写入 `.env`。本分支的托管桥在启动时通过进程环境接收密钥，重新执行 `init` 会清除旧的 `MUSE2API_KEY` 配置行。旧安装不会自动迁移。请限制数据目录的访问权限。Windows 默认配置的 `provider.json` 保存 DPAPI 加密记录。`--plain` 只用于没有 DPAPI 的调试环境。
+`bridge start` 在后台启动 `uvicorn app:app`，PID 写入 `$MUSE_CONNECT_HOME/bridge.pid`，日志追加到 `bridge.log`。Alpha.20 将桥密钥明文写入 `.env`。Alpha.21 托管桥在启动时通过进程环境接收密钥，重新执行 `init` 会清除旧的 `MUSE2API_KEY` 配置行。旧安装不会自动迁移。请限制数据目录的访问权限。Windows 默认配置的 `provider.json` 保存 DPAPI 加密记录。`--plain` 只用于没有 DPAPI 的调试环境。
 
 已有自行准备的 patched 桥检出时，仍可手动运行 `init --backend <dir> --python <venv-python>` 接管，不复制内置源码。
 
@@ -235,10 +239,10 @@ node .\run.mjs status
 
 ## 安装到 DSH（隔离 profile）
 
-Windows 用户可用下面的命令把 Alpha.20 安装到独立的 `muse-connect` profile。DSH 会自动登记插件。不要省略版本直接安装同名 npm 包，当前 `latest` 仍指向旧版。
+Windows 用户可用下面的命令把 Alpha.21 安装到独立的 `muse-connect` profile。DSH 会自动登记插件。不要省略版本直接安装同名 npm 包，当前 `latest` 仍指向旧版。
 
 ```powershell
-dsh plugin --profile muse-connect add https://github.com/sizhe03/dsh-muse-connect/releases/download/v0.2.0-alpha.20/dsh-muse-connect-0.2.0-alpha.20.tgz
+dsh plugin --profile muse-connect add https://github.com/sizhe03/dsh-muse-connect/releases/download/v0.2.0-alpha.21/dsh-muse-connect-0.2.0-alpha.21.tgz
 ```
 
 安装后，请在该 profile 的 `node_modules/dsh-muse-connect` 目录按[内置桥说明](#安装并启动内置桥)安装并启动 Python 桥，再按[登录说明](#登录账号)用小号登录。在同一 profile 中选择「Muse（个人版） · Auto」。
@@ -299,7 +303,7 @@ npm run test:offline     # 真实 DSH headless + 本地脚本化 pi-native 替�
 - 当前模型目录只返回 `auto/auto`，实际底层是 Spark 还是 Wonder、免费或付费套餐、额度扣减均未由网关暴露。
 - 文本在整轮完成后一次交给 DSH，不是逐 token 透传；思考链、用量统计、推理回放未实现。
 - 工具审批由 DSH 正常流程决定；headless 使用测试机器应答器验证允许与拒绝，图形界面的真实点击审批仍待 DSH Web 验收。
-- 单账号；已验证两个并发会话排队和同一回合多个工具顺序调用。真实 Muse 未按提示把两次 read 作为并行 invoke 同时发出；适配器对“首个结果返回前已排队两个 invoke”的行为由自动测试覆盖。真实 DSH Web 停止生成及崩溃恢复仍需回归，尚不支持自动更新或原地升级；重新安装需使用新的数据目录。Alpha.20 的 DPAPI 只保护插件密钥记录，账号文件加密需要 Alpha.21 新桥。
+- 单账号；已验证两个并发会话排队和同一回合多个工具顺序调用。真实 Muse 未按提示把两次 read 作为并行 invoke 同时发出；适配器对“首个结果返回前已排队两个 invoke”的行为由自动测试覆盖。Alpha.21 已在 DSH Web 正文生成时点击停止并确认下一轮可用，桥崩溃恢复本版未重测，尚不支持自动更新或原地升级；重新安装需使用新的数据目录。Alpha.20 的 DPAPI 只保护插件密钥记录，账号文件加密需要 Alpha.21 新桥。
 - 个人版设备节点依赖第三方逆向实现，Alpha 不应替换日常安装。
 
 ## 文件

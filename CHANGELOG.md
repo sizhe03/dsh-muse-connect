@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.0-alpha.21（未发布）
+## 0.2.0-alpha.21 — 2026-12-20
 
 - 使用 Windows 当前用户 DPAPI 加密账号文件并迁移旧数组。禁止移除忙碌账号。限制日志中的敏感字段、安装包内容以及托管桥更新入口，锁定 Python 依赖和哈希。
 - 修复恢复回合交出工具后停止失效的问题。已输出正文后不再自动恢复，超时计时器维持事件循环，取消等待时间可配置。
@@ -10,7 +10,7 @@
 ## 发布提示
 
 - dsh-muse-media 继续负责显式的 muse_connect_image / muse_connect_video 媒体任务。
-- dsh-muse-connect Alpha.20 是 Muse 对话模型 provider。选中模型后，普通对话和 DSH 工具回合都可能消耗 Muse 账号额度。
+- dsh-muse-connect Alpha.21 是 Muse 对话模型 provider。选中模型后，普通对话和 DSH 工具回合都可能消耗 Muse 账号额度。
 - 发布时优先使用小号或专门测试账号，大号不建议使用。两者应安装在独立 profile，避免同名包覆盖。
 
 ## 0.2.0-alpha.20 — 2026-12-20
