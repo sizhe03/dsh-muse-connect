@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { protectSecret, unprotectSecret, DPAPI_SCHEMA } from '../src/dpapi.js';
 import { loadConfig } from '../src/config.js';
-import { defaultChromium, rotateBridgeLog, tailFile, bridgeEnv, upsertEnv, writeBridgeEnv, pidAlive } from '../src/bridge.js';
+import { bridgeUpgradeCheck, defaultChromium, rotateBridgeLog, tailFile, bridgeEnv, upsertEnv, writeBridgeEnv, pidAlive } from '../src/bridge.js';
 
 test('browser discovery covers user installs, custom system roots and explicit overrides', t => {
   const root = mkdtempSync(join(tmpdir(), 'muse-browser-'));
@@ -21,6 +21,39 @@ test('browser discovery covers user installs, custom system roots and explicit o
   writeFileSync(join(chrome, 'chrome.exe'), '');
   assert.equal(defaultChromium(env), join(chrome, 'chrome.exe'));
   assert.equal(defaultChromium({ ...env, MUSE_CONNECT_CHROMIUM: join(edge, 'msedge.exe') }), join(edge, 'msedge.exe'));
+});
+
+test('upgrade preflight distinguishes an idle stopped bridge from an active turn', async t => {
+  const home = mkdtempSync(join(tmpdir(), 'muse-upgrade-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const backendDir = join(home, 'backend'); mkdirSync(join(backendDir, 'data'), { recursive: true });
+  writeFileSync(join(backendDir, 'version.json'), JSON.stringify({ version: '1.6.17' }));
+  mkdirSync(join(home, 'bridge'), { recursive: true });
+  writeFileSync(join(home, 'bridge', 'install.json'), JSON.stringify({ version: '0.2.0-alpha.20' }));
+  writeFileSync(join(backendDir, 'data', 'accounts.json'), JSON.stringify({ schema: 'dsh-muse-connect/accounts/dpapi-user/v1', protected: 'opaque' }));
+  const cfg = { home, backendDir, baseUrl: 'http://127.0.0.1:1', apiKey: 'test-key' };
+  t.mock.method(globalThis, 'fetch', async url => {
+    if (url.endsWith('/admin/accounts')) return Response.json({ accounts: [] });
+    throw new Error('bridge stopped');
+  });
+  let check = await bridgeUpgradeCheck(cfg, '0.2.0-alpha.21');
+  assert.deepEqual(check.reasons, []);
+  assert.equal(check.ready, true);
+  assert.equal(check.safeToStop, true);
+  assert.equal(check.versionMatch, false);
+  const original = globalThis.fetch;
+  t.mock.method(globalThis, 'fetch', async url => {
+    if (url.endsWith('/admin/accounts')) return Response.json({ accounts: [] });
+    if (url.endsWith('/pi/v1/hosts')) return Response.json([{ session_id: 's' }]);
+    if (url.endsWith('/admin/status')) return Response.json({ browser_running: true });
+    throw new Error('unknown');
+  });
+  writeFileSync(join(home, 'bridge.pid'), String(process.pid));
+  check = await bridgeUpgradeCheck(cfg, '0.2.0-alpha.21');
+  assert.deepEqual(check.reasons, ['active_turns']);
+  assert.equal(check.ready, false);
+  assert.equal(check.safeToStop, false);
+  void original;
 });
 
 test('DPAPI protects and unprotects the bridge key without storing plaintext', () => {

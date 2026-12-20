@@ -285,6 +285,11 @@ node test/offline-dsh.mjs --fixture  # 隔离小项目，两次修复，校验�
 node test/offline-dsh.mjs --long     # 同一流程，主动拉长至五分钟以上
 python test/bridge-timeout-integration.py  # Python 桥与 Node 适配器，模拟云端
 npm run test:offline     # 真实 DSH headless + 本地脚本化 pi-native 替身，两次工具调用
+node .\run.mjs bridge check-upgrade  # 只读检查版本、账号文件保护和当前回合，升级前先运行
+
+node .\run.mjs bridge upgrade       # 空闲时部署新桥、验证账号、切换端口并在失败时启动旧桥
+
+升级命令只在没有活动回合时执行。它先用临时端口启动新桥并读回账号，再停止旧桥切换到原端口。切换失败会尝试重新启动旧桥。成功后请重启 DSH Web，让设置页读取新的桥目录；旧桥目录保留，不会自动删除。
 ```
 
 `test/live-dsh.mjs` 是真实账号探针回归：需要桥已启动、账号已导入并设置 `MUSE_CONNECT_HOME`。2026-12-19 实测 `pass=true`：DSH 退出码 0，`dsh_probe` 只执行一次，`request_id == callId`，最终回答仅含执行生成的 receipt，耗时 138 秒。
@@ -306,7 +311,7 @@ npm run test:offline     # 真实 DSH headless + 本地脚本化 pi-native 替�
 ## Alpha 限制
 
 - 当前模型目录只返回 `auto/auto`，实际底层是 Spark 还是 Wonder、免费或付费套餐、额度扣减均未由网关暴露。
-- 主对话随正文增量流式输出。辅助请求在整轮完成后交付，命令行的 JSON 输出也可能合并显示。思考链、用量统计和推理回放尚未实现。
+- 主对话随正文增量流式输出，实际粒度取决于 Muse 网关事件。辅助请求在整轮完成后交付，命令行的 JSON 输出也可能合并显示。思考链、用量统计和推理回放尚未实现。
 - 工具审批由 DSH 控制。早期 DSH Web 实测覆盖了允许一次和拒绝，Alpha.21 未重测图形审批。
 - 单账号；已验证两个并发会话排队和同一回合多个工具顺序调用。真实 Muse 未按提示把两次 read 作为并行 invoke 同时发出；适配器对“首个结果返回前已排队两个 invoke”的行为由自动测试覆盖。Alpha.21 已在 DSH Web 正文生成时点击停止并确认下一轮可用，桥崩溃恢复本版未重测，尚不支持自动更新或原地升级；重新安装需使用新的数据目录。Alpha.20 的 DPAPI 只保护插件密钥记录，账号文件加密需要 Alpha.21 新桥。
 - 个人版设备节点依赖第三方逆向实现，Alpha 不应替换日常安装。

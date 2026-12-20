@@ -6,8 +6,9 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync, chmodSync } from 'n
 import { join } from 'node:path';
 import { dataHome, loadConfig } from './src/config.js';
 import { protectSecret, unprotectSecret } from './src/dpapi.js';
-import { startBridge, stopBridge, bridgeStatus, writeBridgeEnv, bridgeEnv } from './src/bridge.js';
+import { startBridge, stopBridge, bridgeStatus, bridgeUpgradeCheck, writeBridgeEnv, bridgeEnv } from './src/bridge.js';
 import { installBridge } from './src/installer.js';
+import { upgradeBridge } from './src/upgrade.js';
 
 const [cmd = 'help', ...args] = process.argv.slice(2);
 const flag = name => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
@@ -23,6 +24,8 @@ if (cmd === 'help' || cmd === '--help' || cmd === '-h') {
   bridge install [--python <base-python.exe>] [--dir <target>] [--url ...] [--cdp-port 19220]
                  [--chromium <chrome.exe>] [--no-deps] [--start]
   bridge start|stop|status
+  bridge check-upgrade
+  bridge upgrade [--python <base-python.exe>] [--chromium <chrome.exe>]
   bridge env
 
 Provider keys are protected with Windows DPAPI by default. bridge install copies the bundled
@@ -109,11 +112,16 @@ if (cmd === 'bridge') {
       console.log(JSON.stringify({ ok: true, ...stopBridge(cfg) }, null, 2));
     } else if (action === 'status') {
       console.log(JSON.stringify({ ok: true, bridge: cfg.baseUrl, ...(await bridgeStatus(cfg)) }, null, 2));
+    } else if (action === 'check-upgrade') {
+      console.log(JSON.stringify({ ok: true, ...(await bridgeUpgradeCheck(cfg, version)) }, null, 2));
+    } else if (action === 'upgrade') {
+      const result = await upgradeBridge(cfg, { targetVersion: version, python: flag('--python') || process.env.MUSE_CONNECT_PYTHON || 'python', chromiumPath: flag('--chromium') || '' });
+      console.log(JSON.stringify(result, null, 2));
     } else if (action === 'env') {
       const env = bridgeEnv(cfg);
       const safe = { ...env, MUSE2API_KEY: '<redacted>' };
       console.log(JSON.stringify(safe, null, 2));
-    } else throw new Error('bridge 子命令：install、start、stop、status、env');
+    } else throw new Error('bridge 子命令：install、start、stop、status、check-upgrade、upgrade、env');
   } catch (error) { console.error('bridge 操作失败：' + String(error?.message || error)); process.exitCode = 1; }
   process.exit(process.exitCode || 0);
 }

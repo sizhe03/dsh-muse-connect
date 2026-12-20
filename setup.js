@@ -133,6 +133,10 @@ export class SetupService {
     return {
       version: this.version,
       bridge: { url: cfg.baseUrl, running: bridge.running, healthy: bridge.healthy, httpStatus: bridge.httpStatus, accounts: bridge.accounts },
+      versions: {
+        plugin: this.version, installed: bridge.installedVersion || null, bridge: bridge.bridgeVersion || null,
+        match: !bridge.installedVersion || bridge.installedVersion === this.version,
+      },
       models, selectedModel, catalogError, accounts, accountsEnabled: accounts.length ? accounts.filter(a => a.enabled).length : bridge.accounts, logs: { tail: tailFile(join(cfg.home, 'bridge.log'), 12000), file: join(cfg.home, 'bridge.log') },
       keyProtected: cfg.protected, backendDir: cfg.backendDir || null, loginSupported: Boolean(cfg.backendDir), lastTest: this.lastTest,
       login: this.login ? { running: true, startedAt: this.login.startedAt } : { running: false, last: this.lastLogin },

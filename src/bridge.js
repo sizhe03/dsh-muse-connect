@@ -89,6 +89,25 @@ export function pidAlive(pid) {
   try { process.kill(pid, 0); return true; } catch (e) { return e?.code === 'EPERM'; }
 }
 
+function readJson(file) {
+  try { return JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, '')); } catch { return null; }
+}
+
+export function bridgeMetadata(cfg) {
+  const manifest = readJson(join(cfg.home, 'bridge', 'install.json'));
+  const bridge = cfg.backendDir ? readJson(join(cfg.backendDir, 'version.json')) : null;
+  const accountFile = cfg.backendDir ? join(cfg.backendDir, 'data', 'accounts.json') : '';
+  const accountRecord = accountFile ? readJson(accountFile) : null;
+  const accountFileFormat = Array.isArray(accountRecord) ? 'legacy' : accountRecord?.schema === 'dsh-muse-connect/accounts/dpapi-user/v1' ? 'dpapi' : accountRecord ? 'invalid' : null;
+  return {
+    installedVersion: typeof manifest?.version === 'string' ? manifest.version : null,
+    bridgeVersion: typeof bridge?.version === 'string' ? bridge.version : null,
+    accountFile: existsSync(accountFile) ? accountFile : null,
+    accountFileProtected: accountFileFormat === 'dpapi',
+    accountFileFormat,
+  };
+}
+
 export function bridgeHealth(cfg, timeoutMs = 2500) {
   return fetch(`${cfg.baseUrl}/admin/accounts`, {
     headers: { authorization: `Bearer ${cfg.apiKey}` }, signal: AbortSignal.timeout(timeoutMs),
@@ -194,5 +213,39 @@ export async function bridgeStatus(cfg) {
   return {
     running: alive && health.ok, pid: alive ? pid : null, healthy: health.ok, httpStatus: health.status || 0,
     accounts: accountCount(health.body), log: join(cfg.home, 'bridge.log'),
+    ...bridgeMetadata(cfg),
+  };
+}
+
+export async function bridgeUpgradeCheck(cfg, targetVersion) {
+  const status = await bridgeStatus(cfg);
+  const reasons = [];
+  let hosts = [];
+  let browserRunning = null;
+  if (status.running && !status.healthy) reasons.push('bridge_unhealthy');
+  else if (status.running) {
+    try {
+      const res = await fetch(`${cfg.baseUrl}/pi/v1/hosts`, {
+        headers: { authorization: `Bearer ${cfg.apiKey}` }, signal: AbortSignal.timeout(5000),
+      });
+      if (!res.ok) reasons.push('hosts_unavailable');
+      else hosts = await res.json();
+    } catch { reasons.push('hosts_unavailable'); }
+    try {
+      const res = await fetch(`${cfg.baseUrl}/admin/status`, {
+        headers: { authorization: `Bearer ${cfg.apiKey}` }, signal: AbortSignal.timeout(5000),
+      });
+      if (res.ok) browserRunning = (await res.json()).browser_running === true;
+    } catch {}
+  }
+  if (hosts.length) reasons.push('active_turns');
+  if (status.accountFile && status.accountFileFormat === 'invalid') reasons.push('account_file_invalid');
+  return {
+    targetVersion, currentVersion: status.installedVersion, bridgeVersion: status.bridgeVersion,
+    healthy: status.healthy, running: status.running, browserRunning, activeTurns: hosts.length,
+    versionMatch: !targetVersion || !status.installedVersion || status.installedVersion === targetVersion,
+    accountFileProtected: status.accountFileProtected, accountFileFormat: status.accountFileFormat,
+    migrationRequired: status.accountFileFormat === 'legacy', safeToStop: !status.running || hosts.length === 0,
+    ready: reasons.length === 0, reasons,
   };
 }
