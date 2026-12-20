@@ -17,6 +17,7 @@
   <a href="#安装与启动内置桥">安装</a> ·
   <a href="#与-dsh-muse-media-的区别">产品区别</a> ·
   <a href="#一眼看懂">工作方式</a> ·
+  <a href="#加入插件市场">插件市场</a> ·
   <a href="#风险与使用边界">风险说明</a>
 </p>
 
@@ -80,6 +81,16 @@
 | 风险范围 | 主要集中在媒体生成任务 | 覆盖普通对话、长回合、工具调用和媒体生成 |
 
 dsh-muse-media 的 README、安装包和账号配置不要被本插件覆盖。两个产品使用不同的安装目录和 profile。
+
+## 加入插件市场
+
+本仓库提供一个 DSH 自定义插件市场索引。打开 DSH 的「插件 → Discover → Add index source」，填入下面的 HTTPS 地址：
+
+<p align="center">
+  <code>https://raw.githubusercontent.com/sizhe03/dsh-muse-connect/main/market/index.json</code>
+</p>
+
+DSH 官方安装包目前不预置第三方索引。添加后，Discover 会显示本插件的 Alpha.20 卡片，安装前仍会展示 npm 来源和版本确认。只添加你信任的索引源。
 
 ## 风险与使用边界
 

@@ -1,0 +1,43 @@
+{
+  "format": 1,
+  "title": {
+    "en": "sizhe03 plugins",
+    "zh": "sizhe03 插件"
+  },
+  "description": {
+    "en": "Experimental DeepSeek Harness plugins maintained by sizhe03.",
+    "zh": "sizhe03 维护的 DeepSeek Harness 实验插件。"
+  },
+  "plugins": [
+    {
+      "name": "dsh-muse-connect",
+      "title": {
+        "en": "Muse Connect · Conversation Provider",
+        "zh": "Muse Connect · 对话模型"
+      },
+      "description": {
+        "en": "Use a signed-in personal Muse account as a DeepSeek Harness model provider. Alpha release. Prefer a small or dedicated test account.",
+        "zh": "把已登录的个人版 Muse 账号接入 DeepSeek Harness 作为模型 provider。Alpha 版本，优先使用小号或专门测试账号。"
+      },
+      "icon": "icon.svg",
+      "author": "sizhe03",
+      "homepage": "https://github.com/sizhe03/dsh-muse-connect#readme",
+      "repository": {
+        "url": "https://github.com/sizhe03/dsh-muse-connect"
+      },
+      "versions": [
+        {
+          "version": "0.2.0-alpha.20",
+          "publishTimestamp": 1797739200,
+          "source": {
+            "type": "npm",
+            "registry": "https://registry.npmjs.org"
+          },
+          "engines": {
+            "dsh": ">=0.3.0-rc.1 <0.4.0-0"
+          }
+        }
+      ]
+    }
+  ]
+}
