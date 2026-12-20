@@ -13,3 +13,6 @@ provider.json
 install.json
 package-rebuild*/
 *.tgz
+
+/test/live-evidence/
+/test/last-offline-summary.json

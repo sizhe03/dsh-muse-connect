@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const project = dirname(here);
-const bin = process.env.DSH_LAB_BIN || 'C:\\Users\\10552\\Documents\\ChatGPT\\New project\\dsh-muse-connect\\node_modules\\@deepseek-ai\\dsh\\lib\\bin.js';
+const bin = process.env.DSH_LAB_BIN || join(project, 'node_modules', '@deepseek-ai', 'dsh', 'lib', 'bin.js');
 if (!existsSync(bin)) throw new Error('DSH_LAB_BIN not found');
 if (!process.env.MUSE_CONNECT_HOME) throw new Error('set MUSE_CONNECT_HOME to the isolated provider data directory');
 const nonce = 'N-' + randomBytes(8).toString('hex');

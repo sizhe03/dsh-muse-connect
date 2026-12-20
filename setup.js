@@ -2,10 +2,10 @@ import { invalidateCatalog, readCatalog } from './src/catalog.js';
 // Local settings-card backend: read-only status plus explicit bridge start/stop and
 // isolated Chrome login. Only the authenticated local DSH Web session may call it.
 import { spawn } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { bridgeHealth, startBridge, stopBridge, bridgeStatus } from './src/bridge.js';
+import { tailFile, bridgeHealth, startBridge, stopBridge, bridgeStatus } from './src/bridge.js';
 
 export const SETUP_PATH = '/plugins/dsh-muse-connect/setup';
 const loopback = value => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(value);
@@ -105,20 +105,6 @@ function safeAccount(account) {
   };
 }
 
-function redactLog(text) {
-  return String(text || '')
-    .replace(/m2a_[A-Za-z0-9_-]+/g, 'm2a_<redacted>')
-    .replace(/((?:hatch_sess|cookie|authorization)\s*[=:]\s*)[^\r\n]+/gi, '$1<redacted>')
-    .replace(/(Bearer\s+)[A-Za-z0-9._~-]+/gi, '$1<redacted>');
-}
-
-function recentLog(home) {
-  const file = join(home, 'bridge.log');
-  if (!existsSync(file)) return '';
-  try { return redactLog(readFileSync(file, 'utf8').split(/\r?\n/).slice(-100).join('\n').slice(-12000)); }
-  catch { return ''; }
-}
-
 export class SetupService {
   constructor(config, { health = bridgeHealth, start = startBridge, stop = stopBridge, status = bridgeStatus, spawnLogin = defaultLogin, removeAccount = defaultRemoveAccount, setEnabled = defaultSetEnabled, testAccount = defaultTestAccount } = {}) {
     this.config = config; this.health = health; this.start = start; this.stop = stop; this.status = status; this.spawnLogin = spawnLogin; this.removeAccount = removeAccount; this.setEnabled = setEnabled; this.testAccount = testAccount;
@@ -146,7 +132,7 @@ export class SetupService {
     return {
       version: this.version,
       bridge: { url: cfg.baseUrl, running: bridge.running, healthy: bridge.healthy, httpStatus: bridge.httpStatus, accounts: bridge.accounts },
-      models, selectedModel, catalogError, accounts, accountsEnabled: accounts.length ? accounts.filter(a => a.enabled).length : bridge.accounts, logs: { tail: recentLog(cfg.home), file: join(cfg.home, 'bridge.log') },
+      models, selectedModel, catalogError, accounts, accountsEnabled: accounts.length ? accounts.filter(a => a.enabled).length : bridge.accounts, logs: { tail: tailFile(join(cfg.home, 'bridge.log'), 12000), file: join(cfg.home, 'bridge.log') },
       keyProtected: cfg.protected, backendDir: cfg.backendDir || null, loginSupported: Boolean(cfg.backendDir), lastTest: this.lastTest,
       login: this.login ? { running: true, startedAt: this.login.startedAt } : { running: false, last: this.lastLogin },
     };

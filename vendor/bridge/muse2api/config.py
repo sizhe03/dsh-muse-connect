@@ -93,10 +93,8 @@ class Config:
     public_base: str = field(
         default_factory=lambda: _env("MUSE2API_PUBLIC_BASE", ""))
 
-    # 允许跨域调用导入接口的来源（Cookie 助手脚本从 muse.ai 页面提交时用）
-    cors_origins: str = field(
-        default_factory=lambda: _env("MUSE2API_CORS_ORIGINS",
-                                     "https://muse.ai,https://www.muse.ai"))
+    # No cross-origin browser access by default.
+    cors_origins: str = field(default_factory=lambda: _env("MUSE2API_CORS_ORIGINS", ""))
 
     # 生成
     image_timeout: int = field(default_factory=lambda: int(_env("MUSE2API_IMAGE_TIMEOUT", "240")))

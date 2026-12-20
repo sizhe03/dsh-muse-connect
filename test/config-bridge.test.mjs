@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { protectSecret, unprotectSecret, DPAPI_SCHEMA } from '../src/dpapi.js';
 import { loadConfig } from '../src/config.js';
-import { bridgeEnv, upsertEnv, writeBridgeEnv, pidAlive } from '../src/bridge.js';
+import { rotateBridgeLog, tailFile, bridgeEnv, upsertEnv, writeBridgeEnv, pidAlive } from '../src/bridge.js';
 
 test('DPAPI protects and unprotects the bridge key without storing plaintext', () => {
   if (process.platform !== 'win32') return;
@@ -58,11 +58,43 @@ test('bridge env stays loopback and .env updates preserve unrelated settings', (
     assert.match(merged, /^# note$/m);
     assert.equal((merged.match(/^MUSE2API_PORT=/gm) || []).length, 1);
     assert.match(merged, /^MUSE2API_PORT=18621$/m);
-    writeFileSync(join(backendDir, '.env'), 'KEEP=one\n');
+    writeFileSync(join(backendDir, '.env'), 'KEEP=one\n MUSE2API_KEY = old-secret\nMUSE2API_KEY=duplicate-secret\n');
     const file = writeBridgeEnv(cfg);
     const text = readFileSync(file, 'utf8');
     assert.match(text, /^KEEP=one$/m);
-    assert.match(text, /^MUSE2API_KEY=m2a_test$/m);
+    assert.doesNotMatch(text, /MUSE2API_KEY|old-secret|duplicate-secret|m2a_test/);
+    assert.equal(env.MUSE_CONNECT_MANAGED, '1');
     assert.equal(pidAlive(0), false);
   } finally { rmSync(home, { recursive: true, force: true }); }
+});
+
+test('partial lines cannot leak tokens across the log read boundary', () => {
+  const home = mkdtempSync(join(tmpdir(), 'muse-log-'));
+  try {
+    const file = join(home, 'bridge.log');
+    assert.equal(tailFile(file), '');
+    writeFileSync(file, 'Authorization: Bearer ' + 'x'.repeat(70000) + 'SECRET\nMUSE2API_KEY=private\n最后一行');
+    assert.equal(tailFile(file), 'MUSE2API_KEY=<redacted>\n最后一行');
+    writeFileSync(file, 'y'.repeat(70000));
+    assert.equal(tailFile(file), '');
+    writeFileSync(file, Array.from({length:200}, (_,i) => String(i)).join('\n'));
+    assert.equal(tailFile(file).split('\n').length,100);
+    assert.equal(tailFile(file,3),'199');
+  } finally { rmSync(home,{recursive:true,force:true}); }
+});
+
+test('startup log rotation replaces just one backup at 8 MiB', () => {
+  const home = mkdtempSync(join(tmpdir(), 'muse-log-'));
+  try {
+    const file = join(home, 'bridge.log');
+    rotateBridgeLog(file);
+    writeFileSync(file, 'small');
+    rotateBridgeLog(file);
+    assert.equal(tailFile(file),'small');
+    writeFileSync(file+'.1','old');
+    writeFileSync(file, Buffer.alloc(8*1024*1024));
+    rotateBridgeLog(file);
+    assert.equal(tailFile(file),'');
+    assert.equal(readFileSync(file+'.1').length, 8*1024*1024);
+  } finally { rmSync(home,{recursive:true,force:true}); }
 });

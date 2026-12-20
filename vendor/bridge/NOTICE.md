@@ -8,6 +8,7 @@
 - 固定提交：`3db24a118e619b203bf1b18a8fbe27ef19170325`
 - 许可证：MIT，原始文本见 `muse2api/LICENSE`。
 - 本快照包含本机兼容补丁：
+  - 本地修订在 DSH 托管模式下禁用跨域授权，禁止独立轮换桥密钥，缺少密钥时拒绝请求。独立启动时默认不授权跨域，可通过 MUSE2API_CORS_ORIGINS 指定来源。
   - Alpha.16 在 `pi_native.py` 中区分周期注册与心跳错误，优先处理已排队工具结果，首次注册超时在发出提示词前结束。
   - Alpha.12 在 `app.py` 中支持取消账号排队，在 `pi_native.py` 中加入回合响应头和按归属校验的取消分支，在 `pi_host.py` 中等待清理和租约释放并跳过取消后的保留期。
   - Alpha.11 在 `app.py` 中为账号租约记录操作类别和时长。检测及额度读取限时等待，等待时不占浏览器槽位。预热清理失败也会释放租约。
@@ -16,7 +17,8 @@
   - `engine.py` 适配 `MuseTimeoutError`、`first_token_timeout`、`idle_timeout` 与 `activity_fn`，让设备调用事件为首字节等待续期。
   - `pi_native.py` 在首次 `node.register` 成功后立即记录心跳窗口，避免 `pump()` 在同一连接上立刻重复注册（DSH Web 长连接下会触发 `node re-register` 警告并导致工具节点不可用）。
 - SHA-256：
-  - `app.py`：`DB9CBD80E950C25269C044D0E9E7781AAE8349849DBEAAE51B642C034183046F`
+  - `app.py`：`5F0EBB513BB6FD5C4EF26F75459C94072B8649595D626D34CEC45362339C0178`
+  - `config.py`：`12E317881439923A6A010D2F0C06EF0CED18FAF7E2890A9030801F523942DF59`
   - `engine.py`：`B9B87A6138EB8B62FF748A88D496C6F42EB457FEECA063FA5A63455D16FF4C04`
 
 ## pi-muse pi-native 集成

@@ -130,21 +130,17 @@ if not log.handlers:
 CFG.ensure_dirs()
 app = FastAPI(title="muse2api", version="1.6.12")
 
-# Cookie 助手脚本从 muse.ai 页面发起导入请求，需要放行该来源；
-# 浏览器扩展从 chrome-extension:// 发起，也一并放行。
-#
-# 这里直接放行所有来源：本服务用 Bearer Key 鉴权、不依赖 Cookie，
-# 放行来源不会带来越权风险；反之如果把来源限死，浏览器端的智能体
-# （Open WebUI / LobeChat / 各种 Web 客户端）会被 CORS 拦住用不了。
-_origins = [o.strip() for o in (CFG.cors_origins or "").split(",") if o.strip()]
-from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
-
-app.add_middleware(CORSMiddleware,
-                   allow_origins=["*"],
-                   allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-                   allow_headers=["*"],
-                   expose_headers=["*"],
-                   max_age=600)
+# The DSH backend talks to this process directly. Its settings UI does not need CORS.
+_managed = os.environ.get("MUSE_CONNECT_MANAGED") == "1"
+_origins = [o.strip() for o in CFG.cors_origins.split(",")
+            if o.strip().startswith(("https://", "http://")) and "*" not in o]
+if _origins and not _managed:
+    from fastapi.middleware.cors import CORSMiddleware
+    app.add_middleware(CORSMiddleware,
+                       allow_origins=_origins,
+                       allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+                       allow_headers=["Authorization", "Content-Type", "X-API-Key"],
+                       max_age=600)
 
 store = Store(CFG)
 engine = MuseEngine(CFG)
@@ -445,7 +441,7 @@ def resolve_model(name: str | None, default: str = "muse-image") -> str:
 def auth(authorization: str | None = Header(default=None),
          x_api_key: str | None = Header(default=None, alias="x-api-key")):
     if not CFG.api_key:
-        return True
+        raise HTTPException(503, 'Bridge key is unavailable')
     token = ""
     if x_api_key and x_api_key.strip():
         token = x_api_key.strip()
@@ -2927,6 +2923,8 @@ def get_apikey(_=Depends(auth)):
 @app.post("/admin/apikey/rotate")
 def rotate_apikey(_=Depends(auth)):
     """生成新的 API Key，写入 .env 并立即生效（不用重启）。"""
+    if _managed:
+        raise HTTPException(409, 'The bridge key is managed by DSH')
     import secrets
     new_key = "m2a_" + secrets.token_hex(24)
     old = CFG.api_key
@@ -3633,11 +3631,13 @@ async def _startup():
     if _seed_overload_from_tasks(store.list_tasks(200)):
         log.warning("【并行生成】最近的任务遇到过 muse.ai 过载，视频将先按并行模式生成")
     if not CFG.api_key:
+        if _managed:
+            raise RuntimeError('Missing DSH bridge key')
         import secrets
         new_key = "m2a_" + secrets.token_hex(24)
         CFG.api_key = new_key
         _persist_env("MUSE2API_KEY", new_key)
-        log.info("🔑 未检测到 MUSE2API_KEY，已自动生成初始密钥: %s", new_key)
+        log.info("Initial bridge key generated")
     asyncio.create_task(_keepalive_loop())
 
 

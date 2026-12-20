@@ -9,7 +9,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/DeepSeek%20Harness-provider-2f6fed" alt="DeepSeek Harness provider">
   <img src="https://img.shields.io/badge/version-0.2.0--alpha.20-orange" alt="version 0.2.0-alpha.20">
-  <img src="https://img.shields.io/badge/status-release%20candidate-yellow" alt="release candidate">
+  <img src="https://img.shields.io/badge/status-Alpha-orange" alt="Alpha">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="MIT license">
 </p>
 
@@ -49,7 +49,7 @@
 下面的样片来自一次真实 Muse 回合的历史记录。它们是桥从正式展示记录取回的原件，未在打包或安装时重新生成。
 
 <p align="center">
-  <img src="./docs/examples/orange-cat.webp" width="720" alt="橙猫在草地上的图片示例">
+  <img src="https://raw.githubusercontent.com/sizhe03/dsh-muse-connect/main/docs/examples/orange-cat.webp" width="720" alt="橙猫在草地上的图片示例">
 </p>
 
 <p align="center">
@@ -57,7 +57,7 @@
 </p>
 
 <p align="center">
-  <img src="./docs/examples/snow-mountain-sunset.webp" width="720" alt="雪山日落和湖泊的图片示例">
+  <img src="https://raw.githubusercontent.com/sizhe03/dsh-muse-connect/main/docs/examples/snow-mountain-sunset.webp" width="720" alt="雪山日落和湖泊的图片示例">
 </p>
 
 <p align="center">
@@ -65,7 +65,7 @@
 </p>
 
 <p align="center">
-  <a href="./docs/examples/orange-cat.mp4">▶ 播放橙猫视频示例</a>
+  <a href="https://github.com/sizhe03/dsh-muse-connect/blob/main/docs/examples/orange-cat.mp4">▶ 播放橙猫视频示例</a>
 </p>
 
 视频原件为 1280 × 720、5 秒、H.264 + AAC。示例用于展示回传和校验链路，不代表每次对话都会生成图片或视频。
@@ -102,6 +102,14 @@ DSH 官方安装包目前不预置第三方索引。添加后，Discover 会显�
 - 不要用多账号轮换规避额度或频率限制。
 - 看到超时、断桥或“已生成”的文字承诺时，先检查实际工具结果和输出目录，再决定是否重试。
 - 请为 Muse Connect 使用独立 profile，保留日常环境中 dsh-muse-media 的安装和账号配置。
+
+## Alpha.21 本地修订（尚未发布）
+
+- 只有本轮没有输出正文且没有受理工具时，才允许在节点告警和确认取消之后恢复一次。恢复后的工具步骤继续响应停止信号。
+- DSH 托管的新版桥不授权浏览器跨域访问，密钥轮换由插件管理。旧桥需要单独升级。请保留原数据目录，使用新目录安装并测试。
+- 设置页只读日志末尾 64 KiB，最多显示最近 100 行、12000 个字符。启动时若日志达到 8 MiB，会轮换并保留一个旧文件。持续运行期间日志仍会增长。
+- `provider.json` 可设置 `cancelTimeoutMs`，默认 50000 毫秒。过短的等待时间可能使远端停止状态无法确认。
+- npm 安装包保留内置管理页。图片、视频示例和前端开发源文件仅供仓库展示及开发使用。
 
 ## Alpha.20 图片和视频回传
 
@@ -173,8 +181,8 @@ DSH 官方安装包目前不预置第三方索引。添加后，Discover 会显�
 需要一台已安装 Python 3（含 `venv` 与 `pip`）的 Windows 电脑；首次安装依赖需要网络或本机 pip 缓存。以下示例使用隔离目录和端口 18620：
 
 ```powershell
-$env:MUSE_CONNECT_HOME = 'E:\dsh-chajian\lab\muse-alpha-home'
-node .\run.mjs bridge install --python 'E:\Python\python.exe' `
+$env:MUSE_CONNECT_HOME = Join-Path $HOME '.dsh-muse-connect'
+node .\run.mjs bridge install --python python `
   --url http://127.0.0.1:18620 --cdp-port 19220 --start
 ```
 
@@ -195,7 +203,7 @@ node .\run.mjs bridge start    # 再次启动
 node .\run.mjs bridge env      # 除密钥外的桥环境
 ```
 
-`bridge start` 在后台启动 `uvicorn app:app`，PID 写入 `$MUSE_CONNECT_HOME/bridge.pid`，日志追加到 `bridge.log`。桥的 `.env` 仍需供 Python 后端读取，因此其中 `MUSE2API_KEY` 是明文，请限制数据目录的访问权限。Windows 默认配置的 `provider.json` 保存 DPAPI 加密记录。`--plain` 只用于没有 DPAPI 的调试环境。
+`bridge start` 在后台启动 `uvicorn app:app`，PID 写入 `$MUSE_CONNECT_HOME/bridge.pid`，日志追加到 `bridge.log`。已发布的 Alpha.20 将桥密钥明文写入 `.env`。本分支的托管桥在启动时通过进程环境接收密钥，重新执行 `init` 会清除旧的 `MUSE2API_KEY` 配置行。旧安装不会自动迁移。请限制数据目录的访问权限。Windows 默认配置的 `provider.json` 保存 DPAPI 加密记录。`--plain` 只用于没有 DPAPI 的调试环境。
 
 已有自行准备的 patched 桥检出时，仍可手动运行 `init --backend <dir> --python <venv-python>` 接管，不复制内置源码。
 
@@ -253,7 +261,7 @@ dsh plugin --profile muse-connect add https://github.com/sizhe03/dsh-muse-connec
 ## 测试
 
 ```powershell
-npm test                 # 32 项：Schema/提示词/预算、DPAPI 与配置、内置桥完整性、安装器、设置页服务与路由、目录缓存合并、账号租约与检测排队、取消归属与恢复
+npm test                 # Schema/提示词/预算、DPAPI 与配置、内置桥完整性、安装器、设置页服务与路由、目录缓存合并、账号租约与检测排队、取消归属与恢复
 node test/offline-dsh.mjs --fixture  # 隔离小项目，两次修复，校验三次测试结果
 node test/offline-dsh.mjs --long     # 同一流程，主动拉长至五分钟以上
 python test/bridge-timeout-integration.py  # Python 桥与 Node 适配器，模拟云端
@@ -262,7 +270,7 @@ npm run test:offline     # 真实 DSH headless + 本地脚本化 pi-native 替�
 
 `test/live-dsh.mjs` 是真实账号探针回归：需要桥已启动、账号已导入并设置 `MUSE_CONNECT_HOME`。2026-12-19 实测 `pass=true`：DSH 退出码 0，`dsh_probe` 只执行一次，`request_id == callId`，最终回答仅含执行生成的 receipt，耗时 138 秒。
 
-内置桥一键安装实测（2026-12-19，全新隔离 home、无账号状态）：`bridge install --python E:\Python\python.exe --start` 从内置源码复制 36 个文件，创建 venv 并成功安装 fastapi/uvicorn/pydantic/requests/websocket-client 等依赖；写入 Alpha.4 安装清单与 DPAPI 配置；桥以 PID 30308 启动，健康检查 HTTP 200；venv 内五个核心模块导入成功；`bridge stop` 返回 `stopped=true, stillAlive=false`，监听端口清零。详见 `006-J-桥一键安装证据`。
+内置桥一键安装实测（2026-12-19，全新隔离 home、无账号状态）：`bridge install --python python --start` 从内置源码复制 36 个文件，创建 venv 并成功安装 fastapi/uvicorn/pydantic/requests/websocket-client 等依赖；写入 Alpha.4 安装清单与 DPAPI 配置；桥以 PID 30308 启动，健康检查 HTTP 200；venv 内五个核心模块导入成功；`bridge stop` 返回 `stopped=true, stillAlive=false`，监听端口清零。详见 `006-J-桥一键安装证据`。
 
 真实 DSH Web 图形审批回归（2026-12-19，隔离 Web profile + 真实账号）：在浏览器界面发送写入任务，真实审批卡片出现后点击 `允许一次`（write）与 `允许一次`（edit），最终文件精确为 `line1=EDITED-ALLOW-9C3E\nline2=second-line\n`；另一会话点击 `拒绝`，Muse 引用拒绝错误且未创建文件。回归中发现并修复 pi-native 重复 `node.register` 导致后续工具调用不可用的问题，详见 `006-L-Web图形审批真实回归.md`。
 
@@ -281,7 +289,7 @@ npm run test:offline     # 真实 DSH headless + 本地脚本化 pi-native 替�
 - 当前模型目录只返回 `auto/auto`，实际底层是 Spark 还是 Wonder、免费或付费套餐、额度扣减均未由网关暴露。
 - 文本在整轮完成后一次交给 DSH，不是逐 token 透传；思考链、用量统计、推理回放未实现。
 - 工具审批由 DSH 正常流程决定；headless 使用测试机器应答器验证允许与拒绝，图形界面的真实点击审批仍待 DSH Web 验收。
-- 单账号；已验证两个并发会话排队和同一回合多个工具顺序调用。真实 Muse 未按提示把两次 read 作为并行 invoke 同时发出；适配器对“首个结果返回前已排队两个 invoke”的行为由自动测试覆盖。真实 DSH Web 停止生成及崩溃恢复仍需回归，尚不支持自动更新或原地升级；重新安装需使用新的数据目录。桥的账号 Cookie 与 `.env` 中的后端 Key 仍由 muse2api 读取，插件侧 Key 已由 DPAPI 保护。
+- 单账号；已验证两个并发会话排队和同一回合多个工具顺序调用。真实 Muse 未按提示把两次 read 作为并行 invoke 同时发出；适配器对“首个结果返回前已排队两个 invoke”的行为由自动测试覆盖。真实 DSH Web 停止生成及崩溃恢复仍需回归，尚不支持自动更新或原地升级；重新安装需使用新的数据目录。账号 Cookie 仍由本机桥管理，DPAPI 只保护 Windows 上的插件密钥记录。
 - 个人版设备节点依赖第三方逆向实现，Alpha 不应替换日常安装。
 
 ## 文件

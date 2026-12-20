@@ -2,6 +2,8 @@
 Only the Muse browser/gateway operations are simulated. No browser or real account.
 """
 import os
+from urllib.request import Request, urlopen
+from urllib.error import HTTPError
 import socket
 import subprocess
 import sys
@@ -42,7 +44,7 @@ console.log(JSON.stringify({confirmed:true,recovered:true,events}));
 
 with tempfile.TemporaryDirectory(prefix="muse-timeout-fixture-") as home:
     os.environ.update(MUSE2API_HOME=home, MUSE2API_HOME_DIR=home, MUSE2API_PROFILE_ROOT=home,
-                      MUSE2API_CONCURRENCY="1", MUSE2API_KEY="offline-fixture", PI_NATIVE_HOLD_GRACE="0.1")
+                      MUSE_CONNECT_MANAGED="1", MUSE2API_CORS_ORIGINS="https://example.org", MUSE2API_CONCURRENCY="1", MUSE2API_KEY="offline-fixture", PI_NATIVE_HOLD_GRACE="0.1")
     sys.path.insert(0, str(ROOT / "vendor/bridge/muse2api"))
     import app as bridge
     import pi_native as pi
@@ -94,6 +96,25 @@ with tempfile.TemporaryDirectory(prefix="muse-timeout-fixture-") as home:
                     break
                 time.sleep(.02)
             assert server.started
+            base = f"http://127.0.0.1:{port}"
+            for path, method, authorized, expected in [
+                ("/admin/accounts", "OPTIONS", False, 405),
+                ("/admin/accounts", "GET", False, 401),
+                ("/admin/accounts", "GET", True, 200),
+                ("/admin/apikey/rotate", "POST", True, 409),
+            ]:
+                headers = {"Origin": "https://example.org"}
+                if method == "OPTIONS":
+                    headers["Access-Control-Request-Method"] = "GET"
+                if authorized:
+                    headers["Authorization"] = "Bearer offline-fixture"
+                try:
+                    response = urlopen(Request(base + path, headers=headers, method=method), timeout=3)
+                except HTTPError as exc:
+                    response = exc
+                with response:
+                    assert response.status == expected, (method, path, response.status)
+                    assert "Access-Control-Allow-Origin" not in response.headers
             subprocess.run(["node","--input-type=module","-e",CLIENT,str(port)],cwd=ROOT,check=True,timeout=15)
             # Pool release can be visible before the callback updates its counters.
             assert released_twice.wait(2), dict(counts)

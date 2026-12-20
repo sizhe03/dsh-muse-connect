@@ -1,7 +1,8 @@
 // Local bridge process helpers. Keeps all generated state under MUSE_CONNECT_HOME and
 // only ever launches a loopback uvicorn service from an operator-supplied checkout.
 import { spawn, spawnSync } from 'node:child_process';
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync, chmodSync } from 'node:fs';
+import { fstatSync, readSync, renameSync, statSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync, chmodSync } from 'node:fs';
+import { venvPython } from './installer.js';
 import { join } from 'node:path';
 
 const ENV_KEYS = [
@@ -28,6 +29,7 @@ export function bridgeEnv(cfg, env = process.env) {
   const url = new URL(cfg.baseUrl);
   return {
     MUSE2API_KEY: cfg.apiKey,
+    MUSE_CONNECT_MANAGED: '1',
     MUSE2API_HOST: url.hostname.replace(/^\[|\]$/g, ''),
     MUSE2API_PORT: url.port || '80',
     MUSE2API_CDP_PORT: String(cfg.cdpPort),
@@ -64,7 +66,11 @@ export function writeBridgeEnv(cfg) {
   const file = join(cfg.backendDir, '.env');
   let old = '';
   if (existsSync(file)) old = readFileSync(file, 'utf8');
-  writeFileSync(file, upsertEnv(old, env), { mode: 0o600 });
+  // Only the child process needs the key. Drop old managed assignments on re-init.
+  const settings = { ...env };
+  delete settings.MUSE2API_KEY;
+  const clean = old.split(/\r?\n/).filter(line => !/^\s*MUSE2API_KEY\s*=/.test(line)).join('\n');
+  writeFileSync(file, upsertEnv(clean, settings), { mode: 0o600 });
   try { chmodSync(file, 0o600); } catch {}
   return file;
 }
@@ -95,7 +101,29 @@ function accountCount(body) {
 }
 
 export function tailFile(file, maxChars = 2400) {
-  try { const s = readFileSync(file, 'utf8'); return s.slice(-maxChars); } catch { return ''; }
+  let fd;
+  try {
+    fd = openSync(file, 'r');
+    const size = fstatSync(fd).size;
+    const start = Math.max(0, size - 65536);
+    const buf = Buffer.alloc(size - start);
+    const bytes = readSync(fd, buf, 0, buf.length, start);
+    const tail = buf.subarray(0, bytes);
+    // Never display a partial first line. Its redaction prefix may be outside the window.
+    const newline = start ? tail.indexOf(10) : -1;
+    if (start && newline === -1) return '';
+    const text = tail.toString('utf8', newline + 1);
+    return text.replace(/m2a_[A-Za-z0-9_-]+/g, 'm2a_<redacted>')
+      .replace(/((?:hatch_sess|hatch_vml|cookie|authorization|MUSE2API_KEY|x-api-key)\s*[=:]\s*)[^\r\n]+/gi, '$1<redacted>')
+      .replace(/(Bearer\s+)[A-Za-z0-9._~-]+/gi, '$1<redacted>')
+      .split(/\r?\n/).slice(-100).join('\n').slice(-maxChars);
+  } catch { return ''; }
+  finally { if (fd !== undefined) closeSync(fd); }
+}
+
+// Rotate before opening the detached child's handle. Keep one previous run.
+export function rotateBridgeLog(file) {
+  if (existsSync(file) && statSync(file).size >= 8 * 1024 * 1024) renameSync(file, file + '.1');
 }
 
 export async function startBridge(cfg, { waitMs = 25000 } = {}) {
@@ -111,9 +139,10 @@ export async function startBridge(cfg, { waitMs = 25000 } = {}) {
     throw new Error(`bridge pid ${oldPid} is still alive but not healthy at ${cfg.baseUrl}; run \`bridge stop\` first`);
   }
   if (oldPid) rmSync(pidFile, { force: true });
-  const python = cfg.pythonPath || join(cfg.backendDir, 'venv', 'Scripts', 'python.exe');
+  const python = cfg.pythonPath || venvPython(join(cfg.backendDir, 'venv'));
   if (!existsSync(python)) throw new Error(`Python runtime not found: ${python}`);
-  const fd = openSync(logFile, 'a');
+  rotateBridgeLog(logFile);
+  const fd = openSync(logFile, 'a', 0o600);
   let child;
   try {
     child = spawn(python, ['-m', 'uvicorn', 'app:app', '--host', env.MUSE2API_HOST, '--port', env.MUSE2API_PORT], {

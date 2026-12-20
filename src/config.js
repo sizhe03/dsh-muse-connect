@@ -13,6 +13,7 @@ export function turnBudgets(values = {}) {
     return n;
   };
   return {
+    cancelTimeoutMs: ms('cancelTimeoutMs', 50000),
     receiptTimeoutMs: ms('receiptTimeoutMs', 45000),
     queueTimeoutMs: ms('queueTimeoutMs', 300000),
     idleTimeoutMs: ms('idleTimeoutMs', 180000),

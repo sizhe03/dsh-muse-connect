@@ -14,7 +14,7 @@ const fixture = long || process.argv.includes('--fixture');
 const pause = ms => new Promise(resolve=>setTimeout(resolve,ms));
 const here = dirname(fileURLToPath(import.meta.url));
 const project = dirname(here);
-const bin = process.env.DSH_LAB_BIN || 'C:\\Users\\10552\\Documents\\ChatGPT\\New project\\dsh-muse-connect\\node_modules\\@deepseek-ai\\dsh\\lib\\bin.js';
+const bin = process.env.DSH_LAB_BIN || join(project, 'node_modules', '@deepseek-ai', 'dsh', 'lib', 'bin.js');
 if (!existsSync(bin)) throw new Error('DSH_LAB_BIN not found: ' + bin);
 const nonce = 'N-' + randomBytes(8).toString('hex');
 const apiKey = 'm2a_' + randomBytes(16).toString('hex');

@@ -92,7 +92,6 @@ export class MuseTurn {
       error.phase = phase;
       this._fail(error);
     }, ms);
-    timer.unref?.();
     this.timers.set(phase, timer);
   }
 
@@ -330,7 +329,7 @@ export class MuseTurn {
     try {
       const res = await fetch(`${this.config.baseUrl}/pi/v1/thread/cancel`, {
         method: 'POST', headers: this._headers({ 'content-type': 'application/json' }),
-        body: JSON.stringify(target), signal: AbortSignal.timeout(50000),
+        body: JSON.stringify(target), signal: AbortSignal.timeout(this.budgets.cancelTimeoutMs),
       });
       if (res.ok) this.debug('cancel_sent', { httpStatus: res.status });
       const reply = await res.json().catch(() => null);

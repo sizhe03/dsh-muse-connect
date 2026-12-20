@@ -61,7 +61,7 @@ if (cmd === 'init') {
   if (config.backendDir) {
     const cfg = loadConfig();
     const envFile = writeBridgeEnv(cfg);
-    console.log('桥环境文件已写入', envFile, '（含桥运行所需密钥，仅当前用户可读）。');
+    console.log('桥环境文件已写入', envFile, '（桥密钥仅在启动时通过进程环境传递）。');
     console.log('下一步：node run.mjs bridge start，然后 node scripts/login.mjs 登录。');
   } else {
     console.log('尚未配置桥目录；可追加 --backend <muse2api-dir> --python <python.exe> 后重新 init。');
@@ -95,7 +95,7 @@ if (cmd === 'bridge') {
       if (has('--start')) {
         const cfg = loadConfig();
         const started = await startBridge(cfg);
-        console.log(JSON.stringify({ ok: true, installed: result.manifest, ...started, accounts: started.health.body?.accounts?.length ?? null }, null, 2));
+        console.log(JSON.stringify({ ok: true, installed: result.manifest, ...started, health: { ok: started.health.ok, status: started.health.status }, accounts: started.health.body?.accounts?.length ?? null }, null, 2));
       } else {
         console.log('下一步：node run.mjs bridge start');
       }
@@ -104,7 +104,7 @@ if (cmd === 'bridge') {
     const cfg = loadConfig();
     if (action === 'start') {
       const result = await startBridge(cfg);
-      console.log(JSON.stringify({ ok: true, ...result, accounts: result.health.body?.accounts?.length ?? null, log: result.log }, null, 2));
+      console.log(JSON.stringify({ ok: true, ...result, health: { ok: result.health.ok, status: result.health.status }, accounts: result.health.body?.accounts?.length ?? null, log: result.log }, null, 2));
     } else if (action === 'stop') {
       console.log(JSON.stringify({ ok: true, ...stopBridge(cfg) }, null, 2));
     } else if (action === 'status') {

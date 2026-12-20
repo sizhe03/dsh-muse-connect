@@ -35,8 +35,10 @@ function setup(t, options, schedule, confirmed=true) {
 }
 
 test('independent default budgets, explicit legacy hard cap, no JS timer overflow',()=>{
-  assert.deepEqual(turnBudgets(),{receiptTimeoutMs:45000,queueTimeoutMs:300000,idleTimeoutMs:180000,requestTimeoutMs:1800000});
+  assert.deepEqual(turnBudgets(),{cancelTimeoutMs:50000,receiptTimeoutMs:45000,queueTimeoutMs:300000,idleTimeoutMs:180000,requestTimeoutMs:1800000});
   assert.equal(turnBudgets({requestTimeoutMs:300000}).requestTimeoutMs,300000);
+  assert.equal(turnBudgets({cancelTimeoutMs:1000}).cancelTimeoutMs,1000);
+  assert.throws(()=>turnBudgets({cancelTimeoutMs:0}),RangeError);
   for(const n of [-1,0,Infinity,2147483648]) assert.throws(()=>turnBudgets({idleTimeoutMs:n}),RangeError);
 });
 test('progress continues past multiple idle windows and forwards the correct bridge limits',async t=>{

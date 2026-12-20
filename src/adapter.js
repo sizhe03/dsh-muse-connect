@@ -128,7 +128,9 @@ export function createMuseAdapter(config, { debug = (...args) => { if (process.e
         }
         if (ev.type === 'error') {
           const info = await state.turn.failureInfo();
-          const canRecover = info.code === 'MUSE_IDLE_TIMEOUT' && info.phase === 'idle'
+          opts.signal?.throwIfAborted();
+          // Text already yielded to DSH cannot be retracted when starting from scratch.
+          const canRecover = !state.turn.streamText && turns.get(key) === state && info.code === 'MUSE_IDLE_TIMEOUT' && info.phase === 'idle'
             && info.nodeWarnings > 0 && info.confirmed
             && info.pending === 0 && info.receipts === 0 && info.toolCalls === 0
             && state.recoveries < 1;
@@ -138,6 +140,8 @@ export function createMuseAdapter(config, { debug = (...args) => { if (process.e
             next.recoveries = state.recoveries + 1;
             state = next;
             turns.set(key, state);
+            state.turn.bindSignal(opts.signal, forget);
+            opts.signal?.throwIfAborted();
             state.turn.start();
             debug('idle_recovery_ready', { recovery: state.recoveries });
             continue;
