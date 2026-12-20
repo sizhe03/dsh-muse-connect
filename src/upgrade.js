@@ -106,6 +106,10 @@ export async function upgradeBridge(cfg, { targetVersion, python = 'python', chr
   } catch (error) {
     if (finalRunning) { try { stop({ ...cfg, backendDir: stageDir }); } catch {} }
     if (stageRunning) { try { stop(stageCfg); } catch {} }
+    // startBridge can throw after spawning a process when health polling times out.
+    // The stage and final homes are separate, so probing both PID files is safe.
+    try { stop(stageCfg); } catch {}
+    if (oldStopped) { try { stop({ ...cfg, backendDir: stageDir }); } catch {} }
     if (oldStopped) {
       try { await start(cfg); }
       catch (rollbackError) { error.message += '；旧桥回滚失败：' + rollbackError.message; }
