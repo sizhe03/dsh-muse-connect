@@ -35,6 +35,7 @@ import io
 import hashlib
 import json
 import logging
+from diagnostics import SafeLog, redact
 import os
 import re
 import queue
@@ -122,6 +123,7 @@ def _seed_overload_from_tasks(tasks, now: float | None = None):
 class MuseCancelledError(MuseGenerationError):
     """The parallel attempt was stopped because the other one already delivered."""
 log.setLevel(logging.INFO)
+log.addFilter(SafeLog(CFG))
 if not log.handlers:
     _h = logging.StreamHandler(sys.stdout)
     _h.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s"))
@@ -362,17 +364,19 @@ async def _http_exc(request: Request, exc: HTTPException):
     if request.url.path.startswith("/v1/"):
         return JSONResponse(
             status_code=exc.status_code,
-            content={"error": {"message": str(exc.detail),
+            content={"error": {"message": redact(exc.detail, CFG.api_key),
                                "type": _err_type(exc.status_code),
                                "param": None, "code": exc.status_code}},
             headers=getattr(exc, "headers", None))
     return JSONResponse(status_code=exc.status_code,
-                        content={"detail": exc.detail},
+                        content={"detail": redact(exc.detail, CFG.api_key) if isinstance(exc.detail, str) else exc.detail},
                         headers=getattr(exc, "headers", None))
 
 
 @app.exception_handler(RequestValidationError)
 async def _validation_exc(request: Request, exc: RequestValidationError):
+    if _managed:
+        return JSONResponse(status_code=422, content={"detail": "请求参数校验失败"})
     # Never echo user-supplied proxy credentials in validation errors.
     errors = [{k: v for k, v in error.items() if k not in ("input", "ctx")}
               for error in exc.errors()]
@@ -2754,11 +2758,13 @@ def test_account_proxy(aid: str, req: ProxyTestRequest | None = None, _=Depends(
 
 @app.delete("/admin/accounts/{aid}")
 def del_account(aid: str, _=Depends(auth)):
-    ok = store.delete_account(aid)
-    if not ok:
-        raise HTTPException(404, "账号不存在")
     with ACCOUNT_POOL.cond:
+        if aid in ACCOUNT_POOL.busy_accounts:
+            raise HTTPException(409, "账号正在使用，请等待当前操作结束再移除")
+        if not store.delete_account(aid):
+            raise HTTPException(404, "账号不存在")
         _PROXY_TEST_RECEIPTS.pop(aid, None)
+        ACCOUNT_POOL.cond.notify_all()
     return {"deleted": True, "id": aid}
 
 
@@ -3361,7 +3367,7 @@ if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", REPO_SLUG):
     raise ValueError("Invalid MUSE2API_REPOSITORY")
 REPO_REF = os.environ.get("MUSE2API_REPO_REF", "main")
 REPO_URL = f"https://github.com/{REPO_SLUG}"
-MANAGED_DEPLOYMENT = os.environ.get("MUSE2API_MANAGED_DEPLOYMENT", "0") == "1"
+MANAGED_DEPLOYMENT = _managed or os.environ.get("MUSE2API_MANAGED_DEPLOYMENT", "0") == "1"
 TRACKED_REPO_PATHS = [
     "app.py", "engine.py", "store.py", "cdp.py", "config.py", "proxy.py",
     "generation_timing.py", "thumbnails.py", "GENERATION_QUEUE.md", "VERSION_REPORTING.md",
@@ -3562,6 +3568,8 @@ def _upgrade_from_github_sync() -> dict:
 @app.get("/admin/repo/status")
 async def admin_check_update(force: bool = False):
     """供所有已部署节点实时检测 GitHub 官方仓库是否有新版本更新。"""
+    if _managed:
+        return {"managed_deployment": True, "update_available": False}
     return await asyncio.to_thread(_check_update_sync, force)
 
 
@@ -3569,6 +3577,8 @@ async def admin_check_update(force: bool = False):
 @app.post("/admin/repo/pull")
 async def admin_upgrade_now(payload: dict = Body(default={}), _=Depends(auth)):
     """一键从 GitHub 官方仓库拉取最新更新并自动平滑重启服务。"""
+    if _managed:
+        raise HTTPException(403, "Managed bridge updates require a plugin release")
     res = await asyncio.to_thread(_upgrade_from_github_sync)
     restart = payload.get("restart", True) if isinstance(payload, dict) else True
     if restart:
@@ -3586,6 +3596,8 @@ async def admin_upgrade_now(payload: dict = Body(default={}), _=Depends(auth)):
 @app.post("/admin/repo/push")
 async def admin_repo_push(payload: dict = Body(default={}), _=Depends(auth)):
     """维护者专用：将当前节点核心代码推送到 GitHub 仓库（自动过滤 .env 与 data 目录）。"""
+    if _managed:
+        raise HTTPException(403, "Repository push disabled in the managed bridge")
     msg = (payload.get("message") or "").strip() or f"chore: sync update ({time.strftime('%Y-%m-%d %H:%M:%S')})"
     new_token = (payload.get("github_token") or "").strip()
     if new_token:

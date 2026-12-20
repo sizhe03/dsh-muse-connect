@@ -102,6 +102,8 @@ with tempfile.TemporaryDirectory(prefix="muse-timeout-fixture-") as home:
                 ("/admin/accounts", "GET", False, 401),
                 ("/admin/accounts", "GET", True, 200),
                 ("/admin/apikey/rotate", "POST", True, 409),
+                ("/admin/repo/push", "POST", True, 403),
+                ("/admin/repo/pull", "POST", True, 403),
             ]:
                 headers = {"Origin": "https://example.org"}
                 if method == "OPTIONS":

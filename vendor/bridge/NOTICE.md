@@ -17,9 +17,9 @@
   - `engine.py` 适配 `MuseTimeoutError`、`first_token_timeout`、`idle_timeout` 与 `activity_fn`，让设备调用事件为首字节等待续期。
   - `pi_native.py` 在首次 `node.register` 成功后立即记录心跳窗口，避免 `pump()` 在同一连接上立刻重复注册（DSH Web 长连接下会触发 `node re-register` 警告并导致工具节点不可用）。
 - SHA-256：
-  - `app.py`：`5F0EBB513BB6FD5C4EF26F75459C94072B8649595D626D34CEC45362339C0178`
+  - `app.py`：`F8692D5D87B17E38B3865FB4C0EF4FF31C66E4BF3AA3F9DEF4393CB28B353C55`
   - `config.py`：`12E317881439923A6A010D2F0C06EF0CED18FAF7E2890A9030801F523942DF59`
-  - `engine.py`：`B9B87A6138EB8B62FF748A88D496C6F42EB457FEECA063FA5A63455D16FF4C04`
+  - `engine.py`：`CE0330D2FD37DF268098732D9B3C7BE9E837408D7DB143D241682D23EA84F893`
 
 ## pi-muse pi-native 集成
 
@@ -29,12 +29,26 @@
 - 复制文件：上游 `backend/pi_native.py`、`backend/pi_host.py`，位于 `muse2api/` 下供桥加载。
 - SHA-256：
   - `pi_native.py`：`E5B5D19D749DC078C2431A6ACC004B7E016FE12A8E7D0AABAB85962C00BF5AF9`
-  - `pi_host.py`：`950A2C7D5605E8F15F5F66424B8E3E0132BD4CDA132524BCCC9B3011CCC69931`
+  - `pi_host.py`：`B8028171BA36EA97CBC2C999727E165F5D83A9F567885FE3B57D33695C2E1A32`
 
   - 本地新增 pi_media.py，SHA-256 为 33230370010926EB6B1925D472FD52B0413BB144FF3C8B4ECDF6CA08DFFDF36B
+
+## Alpha.21 本地安全修订
+
+Windows 用户 DPAPI 保护整份账号文件。托管桥拒绝忙碌账号删除，禁用上游仓库推送及在线替换，并对诊断日志脱敏。更新时请同时更新哈希记录和安装器测试。
+
+- store.py SHA-256 1FBE4FBFC6EEF928932FFEDF817C7C96441EBC8BE639BD1BCF1BDB8855764149
+
+- diagnostics.py SHA-256 B99E3CEEE4A027CADA2D1DD5B9BA92BBB717A66BB9A15F845A6FA11616ED6EFE
+
+- account_vault.py SHA-256 5C979E9A4EEE8255926CE3B410EF63F02D66FD75BE40CC4AA0D1EF62988E39A9
+
+- requirements.txt SHA-256 D9C946A6577BD6635D9897B5E6ED467418519774FB4FFFDDD8515015E6559625
+
+- requirements.in SHA-256 2B83BEAF20992F93598F51CA7D60BEBAB84BFD8BBE975B1AEF7F77D0470827FE
 
 ## 边界
 
 - 这是非官方个人版设备协议实现，可能随上游服务更新失效。
-- Python 依赖由 `pip install -r requirements.txt` 从当前 pip 配置的索引安装，未做哈希锁定；安装过程需要网络或本地 wheel 缓存。
+- Python 依赖来自 requirements.in，执行 uv pip compile vendor/bridge/muse2api/requirements.in --python-version 3.11 --universal --only-binary :all: --no-header --generate-hashes 生成 requirements.txt。安装只接受已固定版本和哈希的 wheel。
 - `bridge install` 只复制本目录内的文件，不读取或打包开发机的真实账号数据。

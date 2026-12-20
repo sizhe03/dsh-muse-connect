@@ -28,7 +28,7 @@ try {
   const profile = join(home, 'profiles', 'headless');
   const modules = join(profile, 'node_modules');
   const installed = join(modules, 'dsh-muse-connect'); mkdirSync(installed, { recursive: true });
-  for (const name of ['index.js', 'package.json', 'cordis.patch.yml', 'run.mjs']) copyFileSync(join(project, name), join(installed, name));
+  for (const name of ['index.js', 'client.js', 'setup.js', 'package.json', 'cordis.patch.yml', 'run.mjs']) copyFileSync(join(project, name), join(installed, name));
   cpSync(join(project, 'src'), join(installed, 'src'), { recursive: true });
   const manifestFile = join(profile, 'package.json');
   const manifest = JSON.parse(readFileSync(manifestFile, 'utf8'));
@@ -56,26 +56,24 @@ try {
   const [code, signal] = await once(child, 'close').finally(() => clearTimeout(timer));
   summary.durationSeconds = Math.round((Date.now() - started) / 100) / 10;
   summary.exitCode = code; summary.signal = signal || null;
-  writeFileSync(join(evidenceDir, 'dsh-stdout.txt'), stdout);
-  writeFileSync(join(evidenceDir, 'dsh-stderr.txt'), stderr);
+  summary.acknowledged = /resolved:\s*true/.test(stderr);
   const events = stdout.trim().split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return { type: 'unparsed', raw: l.slice(0, 200) }; } });
   const calls = events.filter(e => e.type === 'tool_call');
   const results = events.filter(e => e.type === 'tool_result');
   const final = events.findLast(e => e.type === 'final');
   const recordFile = join(evidenceDir, 'probe.json');
   const probeRecord = existsSync(recordFile) ? JSON.parse(readFileSync(recordFile, 'utf8')) : null;
-  summary.toolCalls = calls.map(c => ({ tool: c.tool, callId: c.callId, input: c.input }));
+  summary.toolCalls = calls.map(c => ({ tool: c.tool, callId: c.callId }));
   summary.toolResults = results.map(r => ({ callId: r.callId, status: r.status }));
   summary.probeExecuted = Boolean(probeRecord);
   summary.receiptPrefix = probeRecord ? probeRecord.receipt.slice(0, 18) + '…' : null;
   summary.callIdMatches = Boolean(probeRecord && calls.length === 1 && calls[0].callId === probeRecord.callId);
-  summary.finalText = final?.text || '';
-  summary.finalContainsReceipt = Boolean(probeRecord && summary.finalText.includes(probeRecord.receipt));
+  summary.finalContainsReceipt = Boolean(probeRecord && final?.text?.includes(probeRecord.receipt));
   summary.completed = final?.reason?.kind === 'completed';
-  summary.pass = Boolean(code === 0 && !summary.timeout && probeRecord && summary.callIdMatches && summary.finalContainsReceipt && summary.completed && summary.toolResults.length === 1 && summary.toolResults[0].status === 'completed');
+  summary.pass = Boolean(code === 0 && !summary.timeout && probeRecord && summary.acknowledged && summary.callIdMatches && summary.finalContainsReceipt && summary.completed && summary.toolResults.length === 1 && summary.toolResults[0].status === 'completed');
   console.log('LIVE_SUMMARY', JSON.stringify(summary));
 } catch (error) {
-  summary.error = String(error?.stack || error).slice(0, 1500);
+  summary.error = error?.code || 'live_test_failed';
   console.error('LIVE_ERROR', summary.error);
 } finally {
   try { if (root && basename(root).startsWith('muse-connect-live-')) rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 150 }); } catch {}

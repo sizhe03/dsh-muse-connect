@@ -16,3 +16,8 @@ package-rebuild*/
 
 /test/live-evidence/
 /test/last-offline-summary.json
+accounts.json*
+.env.bak*
+bridge.log.*
+login-profile/
+bridge-profiles/

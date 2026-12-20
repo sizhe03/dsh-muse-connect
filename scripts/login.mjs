@@ -20,7 +20,7 @@ if (!chrome) throw new Error('Chrome/Edge not found; pass --chrome <path>');
 const cfg = loadConfig();
 const profile = join(cfg.home, 'login-profile');
 mkdirSync(profile, { recursive: true });
-const child = spawn(chrome, [`--remote-debugging-port=${cdpPort}`, `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--new-window', 'https://muse.ai/'], { stdio: 'ignore', detached: false });
+const child = spawn(chrome, [`--remote-debugging-port=${cdpPort}`, `--user-data-dir=${profile}`, '--incognito', '--no-first-run', '--no-default-browser-check', '--new-window', 'https://muse.ai/'], { stdio: 'ignore', detached: false });
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 async function cdpCall(url, method, params = {}) {
   const ws = new WebSocket(url);
@@ -60,7 +60,7 @@ try {
           const res = await fetch(`${cfg.baseUrl}/admin/accounts`, { method: 'POST', headers: { authorization: `Bearer ${cfg.apiKey}`, 'content-type': 'application/json' }, body: JSON.stringify({ label: flag('--label', 'muse-account'), cookies: out, expires }) });
           const body = await res.json();
           if (!res.ok) throw new Error(`bridge import HTTP ${res.status}`);
-          console.log(JSON.stringify({ imported: body.count, cookies: Object.keys(out).length, essential: ['hatch_sess'], warning: body.warning || '' }));
+          console.log(JSON.stringify({ imported: body.count, cookies: Object.keys(out).length, essential: ['hatch_sess'], warning: Boolean(body.warning) }));
           imported = true;
           break;
         }
@@ -70,7 +70,7 @@ try {
   }
   if (!imported) throw new Error(`等待登录超时（${timeoutSec} 秒）`);
 } catch (error) {
-  console.error('登录导入失败：' + String(error?.message || error));
+  console.error('登录导入失败，请检查隔离浏览器、桥状态和登录时限。');
   process.exitCode = 1;
 } finally {
   try { const ver = await (await fetch(`http://127.0.0.1:${cdpPort}/json/version`)).json(); if (ver.webSocketDebuggerUrl) await cdpCall(ver.webSocketDebuggerUrl, 'Browser.close').catch(() => {}); } catch {}

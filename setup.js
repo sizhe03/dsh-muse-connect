@@ -33,6 +33,7 @@ async function defaultRemoveAccount(config, id) {
   const res = await fetch(`${config.baseUrl}/admin/accounts/${encodeURIComponent(id)}`, {
     method: 'DELETE', headers: { authorization: `Bearer ${config.apiKey}` }, signal: AbortSignal.timeout(30000),
   });
+  if (res.status === 409) throw new Error('busy_account');
   if (res.status === 404) throw new Error('not_found');
   if (!res.ok) throw new Error('action');
 }

@@ -105,6 +105,16 @@ DSH 官方安装包目前不预置第三方索引。添加后，Discover 会显�
 
 ## Alpha.21 本地修订（尚未发布）
 
+### 账号与升级
+
+- 新桥用 Windows 当前用户 DPAPI 加密整个 `data/accounts.json`，包括 Cookie 与代理信息。关闭插件密钥的 DPAPI 选项不会关闭账号文件加密。登录脚本打开隔离的无痕窗口。
+- 旧桥必须先停止。新装用户直接登录小号即可。已有账号如需迁移，请在同一 Windows 用户下安装新桥，首次启动前把旧桥的 `data/accounts.json` 移入新桥的 `data` 目录。请勿让两个桥同时使用同一账号文件或在旧桥里打开新格式。新桥读取旧数组后先验证加密结果，再原子替换，迁移失败保留原文件。旧安装不会由插件远程升级。
+- 遇到损坏文件或 Windows 用户不匹配时，停止加载，保留原文件。可用原用户恢复加密备份，或改用新目录重新登录。不要复制旧的明文备份、浏览器数据或 `.env`。旧目录和历史备份不会被自动清理。
+- 仅在账号空闲时移除，操作不注销网站会话，也不清除旧浏览器资料及其他备份。DPAPI 不防同一用户下的恶意进程，使用时会话仍在内存中。优先使用小号，不建议大号。
+- Python 依赖由 `requirements.in` 生成，安装只接受 `requirements.txt` 中固定版本、匹配 SHA-256 的 wheel。安装器只复制列出的桥文件。托管桥关闭上游自更新和仓库推送。
+
+### 回合与日志
+
 - 只有本轮没有输出正文且没有受理工具时，才允许在节点告警和确认取消之后恢复一次。恢复后的工具步骤继续响应停止信号。
 - DSH 托管的新版桥不授权浏览器跨域访问，密钥轮换由插件管理。旧桥需要单独升级。请保留原数据目录，使用新目录安装并测试。
 - 设置页只读日志末尾 64 KiB，最多显示最近 100 行、12000 个字符。启动时若日志达到 8 MiB，会轮换并保留一个旧文件。持续运行期间日志仍会增长。
@@ -178,7 +188,7 @@ DSH 官方安装包目前不预置第三方索引。添加后，Discover 会显�
 
 ## 安装并启动内置桥
 
-需要一台已安装 Python 3（含 `venv` 与 `pip`）的 Windows 电脑；首次安装依赖需要网络或本机 pip 缓存。以下示例使用隔离目录和端口 18620：
+需要一台已安装 Python 3.11–3.15（含 `venv` 与 `pip`）的 Windows 电脑；首次安装依赖需要网络或本机 pip 缓存。以下示例使用隔离目录和端口 18620：
 
 ```powershell
 $env:MUSE_CONNECT_HOME = Join-Path $HOME '.dsh-muse-connect'
@@ -189,7 +199,7 @@ node .\run.mjs bridge install --python python `
 `bridge install` 依次执行：
 
 1. 把随包的 `vendor/bridge/muse2api`（`muse2api` 提交 `3db24a11` + `pi-muse` 提交 `b56f7b26` 的 `pi_native.py` / `pi_host.py` + 首字节超时与节点注册心跳兼容补丁）复制到 `$MUSE_CONNECT_HOME/bridge/muse2api`。目标目录已存在且非空时拒绝覆盖；新目录安装失败会清理。
-2. 用 `--python` 指定的基础 Python 在目标目录内创建 `venv`，并执行 `venv\Scripts\python.exe -m pip install -r requirements.txt`。`--no-deps` 仅供调试。
+2. 用 `--python` 指定的基础 Python 在目标目录内创建 `venv`，并执行 `venv\Scripts\python.exe -m pip install --require-hashes --only-binary=:all: -r requirements.txt`。`--no-deps` 仅供调试。
 3. 写入 `$MUSE_CONNECT_HOME/bridge/install.json` 安装清单（版本、时间、路径、上游提交；不含密钥）。
 4. 自动执行 `init`：生成 DPAPI 保护的 `provider.json`、随机本地 Key 与桥 `.env`。
 5. 带 `--start` 时立即启动桥并等待健康检查通过。
@@ -289,7 +299,7 @@ npm run test:offline     # 真实 DSH headless + 本地脚本化 pi-native 替�
 - 当前模型目录只返回 `auto/auto`，实际底层是 Spark 还是 Wonder、免费或付费套餐、额度扣减均未由网关暴露。
 - 文本在整轮完成后一次交给 DSH，不是逐 token 透传；思考链、用量统计、推理回放未实现。
 - 工具审批由 DSH 正常流程决定；headless 使用测试机器应答器验证允许与拒绝，图形界面的真实点击审批仍待 DSH Web 验收。
-- 单账号；已验证两个并发会话排队和同一回合多个工具顺序调用。真实 Muse 未按提示把两次 read 作为并行 invoke 同时发出；适配器对“首个结果返回前已排队两个 invoke”的行为由自动测试覆盖。真实 DSH Web 停止生成及崩溃恢复仍需回归，尚不支持自动更新或原地升级；重新安装需使用新的数据目录。账号 Cookie 仍由本机桥管理，DPAPI 只保护 Windows 上的插件密钥记录。
+- 单账号；已验证两个并发会话排队和同一回合多个工具顺序调用。真实 Muse 未按提示把两次 read 作为并行 invoke 同时发出；适配器对“首个结果返回前已排队两个 invoke”的行为由自动测试覆盖。真实 DSH Web 停止生成及崩溃恢复仍需回归，尚不支持自动更新或原地升级；重新安装需使用新的数据目录。Alpha.20 的 DPAPI 只保护插件密钥记录，账号文件加密需要 Alpha.21 新桥。
 - 个人版设备节点依赖第三方逆向实现，Alpha 不应替换日常安装。
 
 ## 文件

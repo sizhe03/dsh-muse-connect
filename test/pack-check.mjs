@@ -10,12 +10,12 @@ const pkg = Array.isArray(result) ? result[0] : result['dsh-muse-connect'];
 const files = new Set(pkg.files.map(f=>f.path));
 for (const name of ['index.js','run.mjs','setup.js','client.js','cordis.patch.yml','scripts/login.mjs',
   'vendor/bridge/NOTICE.md','vendor/bridge/PI-MUSE-LICENSE.txt',
-  ...['app.py','engine.py','pi_host.py','pi_native.py','pi_media.py','config.py','store.py',
-    'cdp.py','proxy.py','thumbnails.py','generation_timing.py','version.json','admin.html','requirements.txt','LICENSE'].map(f=>'vendor/bridge/muse2api/'+f)]) {
+  ...['account_vault.py', 'diagnostics.py','app.py','engine.py','pi_host.py','pi_native.py','pi_media.py','config.py','store.py',
+    'cdp.py','proxy.py','thumbnails.py','generation_timing.py','version.json','admin.html','requirements.txt','requirements.in','LICENSE'].map(f=>'vendor/bridge/muse2api/'+f)]) {
   assert.ok(files.has(name), 'missing '+name);
 }
 for (const name of files) {
-  assert.doesNotMatch(name, /^(docs|test)\/|\/web\/|__pycache__|\.pyc$|(^|\/)(\.env|provider\.json|accounts\.json)$|\.(mp4|webp|log)$/i);
+  assert.doesNotMatch(name, /^(docs|test)\/|\/web\/|__pycache__|\.pyc$|(^|\/)(\.env(?:\..*)?|provider\.json.*|accounts\.json.*)$|\.(mp4|webp|log)$/i);
 }
 assert.ok(pkg.size < 1024*1024, 'unexpected package size');
 console.log(pkg.name,pkg.version,pkg.size,'bytes',files.size,'files');

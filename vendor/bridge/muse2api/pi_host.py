@@ -25,6 +25,7 @@ Host states:  STARTING -> CHECKING (existing thread: sessions.get) -> RUNNING <-
 from __future__ import annotations
 
 import json
+from diagnostics import redact
 import math
 import queue
 import threading
@@ -241,6 +242,8 @@ class ThreadHost:
                 pass
 
     def emit(self, rec: dict):
+        if rec.get("type") in ("warning", "error") and rec.get("message"):
+            rec = {**rec, "message": redact(rec["message"])}
         self.out.put(rec)
 
     def set_session(self, sid: str):

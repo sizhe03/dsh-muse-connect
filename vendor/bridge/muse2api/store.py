@@ -8,6 +8,8 @@ import threading
 import time
 import uuid
 
+import account_vault
+from diagnostics import redact
 from proxy import public_proxy
 
 _LOCK = threading.RLock()
@@ -152,6 +154,8 @@ def _write(path: str, obj):
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(obj, f, ensure_ascii=False, indent=1)
+            f.flush()
+            os.fsync(f.fileno())
         os.replace(tmp, path)
     finally:
         if os.path.exists(tmp):
@@ -162,7 +166,7 @@ class Store:
     def __init__(self, cfg):
         self.cfg = cfg
         self._last_task_disk_write = 0.0
-        self.accounts: list[dict] = _read(cfg.accounts_file, [])
+        self.accounts, legacy = account_vault.load(cfg.accounts_file)
         for a in self.accounts:
             ck, ce = clean_auth_cookies(a.get("cookies"), a.get("cookies_exp"))
             a["cookies"] = ck
@@ -170,10 +174,15 @@ class Store:
             if _is_pos(ce.get("hatch_vml")) or _is_pos(ce.get("hatch_sess")):
                 a["expires_at"] = account_expiry(
                     ce, a.get("expiry_anchor") or a.get("created_at"))
+        if legacy:
+            self._save_accounts(self.accounts)
         self.tasks: dict[str, dict] = _read(cfg.tasks_file, {})
         self.seed_video_history_from_tasks()
 
     # ---------- 账号 ----------
+    def _save_accounts(self, accounts):
+        _write(self.cfg.accounts_file, account_vault.seal(accounts))
+
     def add_account(self, cookies: dict, label: str = "",
                     cookies_exp: dict | None = None) -> dict:
         with _LOCK:
@@ -186,13 +195,15 @@ class Store:
                    "enabled": True, "created_at": now,
                    "last_used": None, "last_keepalive": None, "use_count": 0,
                    "ok": None, "note": "", "synced_at": None}
+            self._save_accounts([*self.accounts, acc])
             self.accounts.append(acc)
-            _write(self.cfg.accounts_file, self.accounts)
             return acc
 
     @staticmethod
     def public_account(account: dict) -> dict:
         item = {k: v for k, v in account.items() if k not in ("cookies", "proxy")}
+        if item.get("note"):
+            item["note"] = redact(item["note"])
         item["proxy"] = public_proxy(account.get("proxy"))
         item["cookie_count"] = len(account.get("cookies", {}))
         return item
@@ -232,10 +243,14 @@ class Store:
 
     def delete_account(self, aid: str) -> bool:
         with _LOCK:
-            n = len(self.accounts)
-            self.accounts = [a for a in self.accounts if a["id"] != aid]
-            _write(self.cfg.accounts_file, self.accounts)
-            return len(self.accounts) != n
+            kept = [a for a in self.accounts if a["id"] != aid]
+            if len(kept) == len(self.accounts):
+                return False
+            self._save_accounts(kept)
+            self.accounts = kept
+            if getattr(self, "_sticky_id", None) == aid:
+                self._sticky_id, self._sticky_count = None, 0
+            return True
 
     VIDEO_WINDOW_SEC = 86400
     VIDEO_QUOTA_MIN_COOLDOWN = 1800      # 至少冷却 30 分钟
@@ -294,7 +309,7 @@ class Store:
                     a["video_quota_streak"] = 0
                     a["video_timeout_streak"] = 0
                     break
-            _write(self.cfg.accounts_file, self.accounts)
+            self._save_accounts(self.accounts)
 
     def mark_video_cooldown(self, aid: str, reason: str, mode: str = "quota") -> int:
         with _LOCK:
@@ -336,7 +351,7 @@ class Store:
                 a["note"] = f"⏳ 视频{tag}至 {wake_str}（24h已出 {len(vts)} 条）: {(reason or '')[:140]}"
                 a["checked_at"] = now
                 break
-            _write(self.cfg.accounts_file, self.accounts)
+            self._save_accounts(self.accounts)
             return int(until)
 
     def clear_video_cooldown(self, aid: str) -> bool:
@@ -355,7 +370,7 @@ class Store:
                     changed = True
                     break
             if changed:
-                _write(self.cfg.accounts_file, self.accounts)
+                self._save_accounts(self.accounts)
             return changed
 
     def seed_video_history_from_tasks(self):
@@ -419,7 +434,7 @@ class Store:
                                 a["note"] = f"⏳ 视频额度冷却至 {wake_str}（24h已出 {len(merged)} 条）: {err_txt[:130]}"
                                 changed = True
             if changed:
-                _write(self.cfg.accounts_file, self.accounts)
+                self._save_accounts(self.accounts)
 
     def pick_account(self, preferred_id: str | None = None, rotate: bool = True,
                      force_rotate: bool = False, exclude_id: str | None = None,
@@ -459,7 +474,7 @@ class Store:
                             if record_use:
                                 a["last_used"] = now
                                 a["use_count"] = a.get("use_count", 0) + 1
-                                _write(self.cfg.accounts_file, self.accounts)
+                                self._save_accounts(self.accounts)
                             return a
                 healthy = [a for a in live if a.get("ok") is not False]
                 candidates = healthy if healthy else live
@@ -479,7 +494,7 @@ class Store:
             if record_use:
                 acc["last_used"] = now
                 acc["use_count"] = acc.get("use_count", 0) + 1
-                _write(self.cfg.accounts_file, self.accounts)
+                self._save_accounts(self.accounts)
             return acc
 
     def touch_keepalive(self, aid: str, ok: bool | None = True, note: str = ""):
@@ -498,7 +513,7 @@ class Store:
                     if note:
                         a["note"] = note[:300]
                     a["checked_at"] = now_ts
-            _write(self.cfg.accounts_file, self.accounts)
+            self._save_accounts(self.accounts)
 
     def mark(self, aid: str, ok: bool, note: str = ""):
         with _LOCK:
@@ -507,7 +522,7 @@ class Store:
                     a["ok"] = ok
                     a["note"] = note[:300]
                     a["checked_at"] = int(time.time())
-            _write(self.cfg.accounts_file, self.accounts)
+            self._save_accounts(self.accounts)
 
     def get_account(self, aid: str) -> dict | None:
         with _LOCK:
@@ -543,7 +558,7 @@ class Store:
                             a["expiry_anchor"] = int(time.time())
                         a["expires_at"] = account_expiry(
                             ce, a.get("expiry_anchor") or a.get("created_at"))
-                    _write(self.cfg.accounts_file, self.accounts)
+                    self._save_accounts(self.accounts)
                     return a
         return None
 

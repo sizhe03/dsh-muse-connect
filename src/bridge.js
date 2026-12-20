@@ -2,6 +2,7 @@
 // only ever launches a loopback uvicorn service from an operator-supplied checkout.
 import { spawn, spawnSync } from 'node:child_process';
 import { fstatSync, readSync, renameSync, statSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync, chmodSync } from 'node:fs';
+import { redact } from './redact.js';
 import { venvPython } from './installer.js';
 import { join } from 'node:path';
 
@@ -113,9 +114,7 @@ export function tailFile(file, maxChars = 2400) {
     const newline = start ? tail.indexOf(10) : -1;
     if (start && newline === -1) return '';
     const text = tail.toString('utf8', newline + 1);
-    return text.replace(/m2a_[A-Za-z0-9_-]+/g, 'm2a_<redacted>')
-      .replace(/((?:hatch_sess|hatch_vml|cookie|authorization|MUSE2API_KEY|x-api-key)\s*[=:]\s*)[^\r\n]+/gi, '$1<redacted>')
-      .replace(/(Bearer\s+)[A-Za-z0-9._~-]+/gi, '$1<redacted>')
+    return redact(text)
       .split(/\r?\n/).slice(-100).join('\n').slice(-maxChars);
   } catch { return ''; }
   finally { if (fd !== undefined) closeSync(fd); }
@@ -145,7 +144,7 @@ export async function startBridge(cfg, { waitMs = 25000 } = {}) {
   const fd = openSync(logFile, 'a', 0o600);
   let child;
   try {
-    child = spawn(python, ['-m', 'uvicorn', 'app:app', '--host', env.MUSE2API_HOST, '--port', env.MUSE2API_PORT], {
+    child = spawn(python, ['-m', 'uvicorn', 'app:app', '--no-access-log', '--host', env.MUSE2API_HOST, '--port', env.MUSE2API_PORT], {
       cwd: cfg.backendDir, env: { ...process.env, ...env }, detached: true, windowsHide: true,
       stdio: ['ignore', fd, fd],
     });

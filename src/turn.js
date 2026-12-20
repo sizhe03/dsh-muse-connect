@@ -1,3 +1,4 @@
+import { redact } from './redact.js';
 import { excerpt } from './prompt.js';
 import { turnBudgets } from './config.js';
 import { randomUUID } from 'node:crypto';
@@ -27,7 +28,8 @@ export class MuseTurn {
     this.prompt = prompt;
     this.node = node;
     this.model = model;
-    this.debug = debug;
+    this.debug = (event, fields) => debug(event, fields && JSON.parse(JSON.stringify(fields,
+      (_, value) => typeof value === 'string' ? redact(value, config.apiKey) : value)));
     this.queue = [];
     this.waiter = null;
     this.closed = false;
@@ -160,7 +162,7 @@ export class MuseTurn {
             if (this.requestController.signal.aborted) throw new Error('Muse turn request aborted while waiting for account');
             continue;
           }
-          throw new Error(`Muse bridge HTTP ${res.status}: ${detail.slice(0, 300)}`);
+          throw new Error(`Muse bridge HTTP ${res.status}`);
         }
         const reader = res.body.getReader();
         const decoder = new TextDecoder();
@@ -200,7 +202,7 @@ export class MuseTurn {
           }
           else if (type === 'final_text') { this.historyText = String(data.text || ''); }
           else if (type === 'invoke_ack') {
-            this.debug('invoke_ack', { requestId: data.request_id, response: data.response || null });
+            this.debug('invoke_ack', { requestId: data.request_id, response: data.response ? { resolved: data.response.resolved === true, submission_status: data.response.submission_status } : null });
             const reply = data.response;
             if (reply?.resolved === false || reply?.submission_status === 'stale_request') {
               this._fail(new Error('Muse rejected the tool result. The tool may already have run. Check its effects before retrying.'));
@@ -228,8 +230,8 @@ export class MuseTurn {
             this.debug('done', { status: this.status, elapsedMs: Date.now() - this.startedAt });
             this._push({ type: 'done' });
           } else if (type === 'error') {
-            const code = data.code || 'upstream_error';
-            const failure = new Error(`${code}: ${String(data.message || 'Muse upstream error').slice(0, 300)}`);
+            const code = /^[a-z_]{1,48}$/i.test(data.code || '') ? data.code : 'upstream_error';
+            const failure = new Error(`${code}: ${redact(data.message || 'Muse upstream error', this.config.apiKey).slice(0, 300)}`);
             if (data.held === true || code.endsWith('_timeout')) { this._fail(failure); return; }
             this.error = failure;
             this.debug('upstream_error', { code, phase: data.phase || null });
@@ -307,7 +309,7 @@ export class MuseTurn {
       throw this.error || error;
     }
     this._progress();
-    if (!res.ok) throw new Error(`Muse bridge rejected tool result (HTTP ${res.status}): ${(await res.text()).slice(0, 240)}`);
+    if (!res.ok) throw new Error(`Muse bridge rejected tool result (HTTP ${res.status})`);
   }
 
   cancel() {

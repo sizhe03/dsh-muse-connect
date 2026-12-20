@@ -39,6 +39,23 @@ class BridgeTests(unittest.TestCase):
         self.assertFalse(pool.holders)
         self.assertFalse(slot.locked())
 
+    def test_remove_rejects_active_lease_then_forgets_account(self):
+        pool.acquire(account_id=self.aid, tag="turn")
+        try:
+            with self.assertRaises(HTTPException) as busy:
+                bridge.del_account(self.aid)
+            self.assertEqual(busy.exception.status_code, 409)
+            self.assertIsNotNone(bridge.store.get_account(self.aid))
+        finally:
+            pool.release(self.aid)
+        bridge._PROXY_TEST_RECEIPTS[self.aid] = {"fixture": True}
+        self.assertTrue(bridge.del_account(self.aid)["deleted"])
+        self.assertNotIn(self.aid, bridge._PROXY_TEST_RECEIPTS)
+        self.assertIsNone(bridge.store.get_account(self.aid))
+        with self.assertRaises(HTTPException) as missing:
+            bridge.del_account(self.aid)
+        self.assertEqual(missing.exception.status_code, 404)
+
     def test_failed_acquisition_is_not_cached_or_released_by_non_owner(self):
         pool.acquire(account_id=self.aid, tag="turn")
         try:

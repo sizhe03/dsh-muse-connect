@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { redact } from '../src/redact.js';
 import { createMuseAdapter } from '../src/adapter.js';
 
 const frame = (type, data) => `event: ${type}\ndata: ${JSON.stringify(data)}\n\n`;
@@ -72,4 +73,23 @@ test('a pending deadline works even without an open socket', () => {
   `],{encoding:'utf8', timeout:5000,windowsHide:true});
   assert.equal(result.status,0,result.stderr);
   assert.equal(result.stdout.trim(),'MUSE_IDLE_TIMEOUT');
+});
+
+test('credentials are redacted before logging or surfacing SSE errors', async t => {
+  for (const sample of ['hatch_gw=secret', '__Host-hatch_one_tap=secret',
+    'https://name:secret@example.org', '{"cookies":{"name":"secret"}}', 'Bearer secret']) {
+    assert.doesNotMatch(redact(sample), /secret/);
+  }
+  const debug = [];
+  const adapter = createMuseAdapter({baseUrl:'http://127.0.0.1:1', apiKey:'private-key', nodeId:'t'},
+    {debug: (...args) => debug.push(args)});
+  t.mock.method(globalThis, 'fetch', async () => new Response(
+    frame('warning', {message:'private-key Cookie: secret'}) +
+    frame('error', {code:'auth',message:'private-key hatch_sess=secret'})));
+  await assert.rejects(collect(adapter.stream(opts)), e => {
+    assert.doesNotMatch(e.message, /private-key|secret/);
+    return true;
+  });
+  assert.doesNotMatch(JSON.stringify(debug), /private-key|secret/);
+  await adapter.close();
 });

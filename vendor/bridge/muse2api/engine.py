@@ -388,6 +388,8 @@ class MuseEngine:
             if self.proc and self.proc.poll() is None and self.browser:
                 return
             env = dict(os.environ)
+            for secret in ("MUSE2API_KEY", "MUSE_CONNECT_BRIDGE_KEY"):
+                env.pop(secret, None)
             env.setdefault("HOME", self.cfg.home_dir)
             env["PATH"] = (self.cfg.extra_path + os.pathsep + env.get("PATH", "")) if self.cfg.extra_path else env.get("PATH", "")
             args = [
@@ -425,7 +427,8 @@ class MuseEngine:
                 self._reap_proc()
 
             os.makedirs(self.cfg.data_dir, exist_ok=True)
-            self._log = open(os.path.join(self.cfg.data_dir, "chromium.log"), "ab", buffering=0)
+            destination = os.devnull if env.get("MUSE_CONNECT_MANAGED") == "1" else os.path.join(self.cfg.data_dir, "chromium.log")
+            self._log = open(destination, "ab", buffering=0)
             cwd_dir = self.cfg.home_dir if (self.cfg.home_dir and os.path.isdir(self.cfg.home_dir)) else None
             self.proc = subprocess.Popen(args, stdout=self._log, stderr=subprocess.STDOUT,
                                          env=env, cwd=cwd_dir)

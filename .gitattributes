@@ -1,1 +1,2 @@
 vendor/bridge/muse2api/*.py text eol=lf
+vendor/bridge/muse2api/requirements.* text eol=lf
