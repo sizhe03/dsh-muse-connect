@@ -1,6 +1,6 @@
 {
   "name": "dsh-muse-connect",
-  "version": "0.2.0-alpha.21",
+  "version": "0.2.0-alpha.22",
   "description": "Use a signed-in personal Muse account as a model provider in DeepSeek Harness, with DSH executing its own tools through the Muse device-node bridge.",
   "author": "sizhe03",
   "license": "MIT",
