@@ -14,7 +14,7 @@
 </p>
 
 <p align="center">
-  <a href="#安装与启动内置桥">安装</a> ·
+  <a href="#安装到-dsh隔离-profile">安装</a> ·
   <a href="#与-dsh-muse-media-的区别">产品区别</a> ·
   <a href="#一眼看懂">工作方式</a> ·
   <a href="#加入插件市场">插件市场</a> ·
@@ -25,7 +25,7 @@
 > **优先使用小号或专门测试账号，大号不建议使用。** 这是 Alpha 版本，依赖非官方个人版 Muse 网页设备协议。普通聊天、长回合、工具调用和媒体生成都可能消耗额度，服务端也可能限流、限制账号或改变协议。
 
 > [!NOTE]
-> 本插件与同仓库的 dsh-muse-media 面向不同场景。dsh-muse-media 是显式图片和视频工具，本插件是 Muse 对话模型 provider。两者应安装在独立 profile。
+> 本插件与同一作者的 [dsh-muse-media](https://github.com/sizhe03/dsh-muse-media) 面向不同场景。dsh-muse-media 是显式图片和视频工具，本插件是 Muse 对话模型 provider。两者应安装在独立 profile。
 
 ## 一眼看懂
 
@@ -101,7 +101,7 @@ DSH 官方安装包目前不预置第三方索引。添加后，Discover 会显�
 - 不要把敏感提示词、私有文件内容或生产环境凭据发送给 Muse。
 - 不要用多账号轮换规避额度或频率限制。
 - 看到超时、断桥或“已生成”的文字承诺时，先检查实际工具结果和输出目录，再决定是否重试。
-- 日常 DSH 里的 dsh-muse-media 不要被这个同名实验插件覆盖，建议使用独立 profile。
+- 请为 Muse Connect 使用独立 profile，保留日常环境中 dsh-muse-media 的安装和账号配置。
 
 ## Alpha.20 图片和视频回传
 
@@ -217,12 +217,15 @@ node .\run.mjs status
 
 ## 安装到 DSH（隔离 profile）
 
-发布前未提供一键安装命令。Alpha 已在真实 DSH 0.3.0-rc.3 headless profile 中以 bundle 形式加载验证：
+Windows 用户可用下面的命令把 Alpha.20 安装到独立的 `muse-connect` profile。DSH 会自动登记插件。不要省略版本直接安装同名 npm 包，当前 `latest` 仍指向旧版。
 
-1. 把本目录作为包复制到目标 profile 的 `node_modules/dsh-muse-connect`（或 `npm pack` 后安装 tgz）。
-2. 在 profile 的 `package.json` 的 `dsh.profile.bundles` 加入 `dsh-muse-connect`。
-3. 配置默认模型或设置页选择 `provider: muse`、`model: auto/auto`。
-4. 若标题生成等辅助调用也使用默认模型，可暂时禁用 `session-title-llm`；本插件会按 `purpose` 走无工具辅助通道，但 Alpha 未完整验证标题生成体验。
+```powershell
+dsh plugin --profile muse-connect add https://github.com/sizhe03/dsh-muse-connect/releases/download/v0.2.0-alpha.20/dsh-muse-connect-0.2.0-alpha.20.tgz
+```
+
+安装后，请在该 profile 的 `node_modules/dsh-muse-connect` 目录按[内置桥说明](#安装并启动内置桥)安装并启动 Python 桥，再按[登录说明](#登录账号)用小号登录。在同一 profile 中选择「Muse（个人版） · Auto」。
+
+如果标题生成等辅助调用也使用默认模型，可暂时禁用 `session-title-llm`。插件会按 `purpose` 走无工具辅助通道，Alpha 版尚未完整验证标题生成体验。
 
 ## 配置
 
