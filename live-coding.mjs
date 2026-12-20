@@ -1,0 +1,45 @@
+import { spawn, execFileSync } from 'node:child_process';
+import { once } from 'node:events';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, basename, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const bin = process.env.DSH_LAB_BIN, home = process.env.MUSE_CONNECT_HOME;
+const fixture = process.env.DSH_FIXTURE_PATH, evidence = process.env.DSH_CODING_EVIDENCE, pack = process.env.DSH_CODING_PACKAGE;
+if (!bin || !home || !fixture || !evidence || !pack) throw Error('missing isolated env');
+const root = mkdtempSync(join(tmpdir(), 'muse-connect-coding-'));
+const dshHome = join(root, 'dsh');
+execFileSync(process.execPath, [bin, 'headless', '--dump-default-config'], { env: { ...process.env, DSH_HOME: dshHome }, cwd: fixture, stdio: 'ignore' });
+const profile = join(dshHome, 'profiles', 'headless'), mods = join(profile, 'node_modules');
+const installed = join(mods, 'dsh-muse-connect'), records = join(evidence, 'records');
+mkdirSync(installed, { recursive: true }); mkdirSync(records, { recursive: true });
+cpSync(pack, installed, { recursive: true });
+cpSync(join(evidence, 'harness', 'fixture.mjs'), join(installed, 'fixture-tools.mjs'));
+const providerIndex = readFileSync(join(installed, 'index.js'), 'utf8');
+writeFileSync(join(installed, 'index.js'), providerIndex.replace("export const inject = ['llm'];", "import { apply as applyFixture } from './fixture-tools.mjs';\nexport const inject = ['llm', 'tools'];").replace('  registerSetup(ctx, config);', "  registerSetup(ctx, config);\n  if (process.env.DSH_FIXTURE_PATH) applyFixture(ctx);"));
+const manifest = JSON.parse(readFileSync(join(profile, 'package.json'), 'utf8'));
+manifest.dependencies = { ...(manifest.dependencies || {}), 'dsh-muse-connect': 'file:./node_modules/dsh-muse-connect' };
+manifest.dsh ||= {}; manifest.dsh.profile ||= {}; manifest.dsh.profile.bundles ||= [];
+if (!manifest.dsh.profile.bundles.includes('dsh-muse-connect')) manifest.dsh.profile.bundles.push('dsh-muse-connect');
+writeFileSync(join(profile, 'package.json'), JSON.stringify(manifest, null, 2));
+const patch = join(root, 'live.yml');
+writeFileSync(patch, ['- id: session-title-llm', '  disabled: true', '- id: agent-default-model', '  config:', '    provider: muse', '    model: auto/auto', '- id: permission', '  config:', '    defaultPreset: read-only', '    presets:', '      read-only: { sandbox: read-only, approval: ask }', ''].join('\n'));
+const env = { ...process.env, DSH_HOME: dshHome, MUSE_CONNECT_HOME: home, DSH_FIXTURE_PATH: fixture, DSH_FIXTURE_PHASE: 'repair', DSH_OFFLINE_RECORD_DIR: records, MUSE_CONNECT_DEBUG: '1', NO_PROXY: '127.0.0.1,localhost' };
+const prompt = 'Work only on the isolated fixture through the muse-coding-fixture tools. Use only project_read, project_write, and project_test. Do not modify checks.test.mjs. Read lineTotal.mjs and balance.mjs, run project_test, fix both source files with the smallest correct edits, and run project_test after each edit until exit=0. Do not create or edit other files. When it passes, reply exactly CODING-RECOVERED-14 and one sentence.';
+const summary = { startedAt: new Date().toISOString(), pass: false, prompt };
+let child;
+try {
+  const started = Date.now(); child = spawn(process.execPath, [bin, 'headless', '--patch', patch, '--json', '--permission-mode', 'read-only', prompt], { env, cwd: fixture, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  let out = '', err = ''; child.stdout.on('data', b => out += b); child.stderr.on('data', b => err += b);
+  const timer = setTimeout(() => { summary.timeout = true; try { child.kill(); } catch {} }, 330000);
+  const finishWatch = setInterval(() => { if (out.includes('"type":"final"')) { try { child.kill(); } catch {} } }, 2000);
+  const [code, signal] = await once(child, 'close'); clearTimeout(timer); clearInterval(finishWatch); summary.durationMs = Date.now() - started; summary.exitCode = code; summary.signal = signal || null;
+  writeFileSync(join(evidence, 'dsh-stdout.txt'), out); writeFileSync(join(evidence, 'dsh-stderr.txt'), err);
+  summary.events = out.trim().split('\n').filter(Boolean).map(line => { try { return JSON.parse(line); } catch { return { type: 'unparsed', raw: line.slice(0, 200) }; } });
+  summary.toolCalls = summary.events.filter(e => e.type === 'tool_call').map(e => ({ tool: e.tool, callId: e.callId, input: e.input })); summary.toolResults = summary.events.filter(e => e.type === 'tool_result').map(e => ({ tool: e.tool, callId: e.callId, status: e.status })); summary.finalText = summary.events.findLast(e => e.type === 'final')?.text || '';
+  summary.records = existsSync(records) ? (await import('node:fs')).readdirSync(records).map(file => ({ file, lines: readFileSync(join(records, file), 'utf8').trim().split('\n').filter(Boolean).map(x => JSON.parse(x)) })) : [];
+  const calls = summary.toolCalls.map(x => x.tool), results = summary.toolResults; summary.pass = !summary.timeout && summary.finalText.includes('CODING-RECOVERED-14') && calls.length >= 5 && calls.every(x => ['project_read', 'project_write', 'project_test'].includes(x)) && results.length === calls.length && results.every(x => x.status === 'completed');
+} catch (error) { summary.error = String(error?.stack || error); } finally { try { if (basename(root).startsWith('muse-connect-coding-')) rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch {} }
+writeFileSync(join(evidence, 'summary.json'), JSON.stringify(summary, null, 2)); console.log('CODING_SUMMARY', JSON.stringify({ pass: summary.pass, durationMs: summary.durationMs, exitCode: summary.exitCode, toolCalls: summary.toolCalls, toolResults: summary.toolResults, finalText: summary.finalText, records: summary.records })); if (!summary.pass) process.exitCode = 1;

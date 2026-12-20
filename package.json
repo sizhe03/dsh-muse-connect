@@ -1,0 +1,69 @@
+{
+  "name": "dsh-muse-connect",
+  "version": "0.2.0-alpha.20",
+  "description": "Use a signed-in personal Muse account as a model provider in DeepSeek Harness, with DSH executing its own tools through the Muse device-node bridge.",
+  "author": "sizhe03",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sizhe03/dsh-muse-connect.git"
+  },
+  "homepage": "https://github.com/sizhe03/dsh-muse-connect#readme",
+  "bugs": {
+    "url": "https://github.com/sizhe03/dsh-muse-connect/issues"
+  },
+  "type": "module",
+  "main": "./index.js",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./package.json": "./package.json",
+    "./cordis.patch.yml": "./cordis.patch.yml"
+  },
+  "bin": {
+    "dsh-muse-connect": "./run.mjs"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-slots",
+        "@deepseek-ai/dsh-client-locale"
+      ]
+    }
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "setup.js",
+    "cordis.patch.yml",
+    "src",
+    "scripts",
+    "vendor",
+    "docs",
+    "run.mjs",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": "^24.22.3 || >=26.13.1",
+    "dsh": ">=0.3.0-rc.1 <0.4.0-0"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "test:offline": "node test/offline-dsh.mjs"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/dsh": ">=0.3.0-rc.1 <0.4.0-0"
+  },
+  "peerDependenciesMeta": {
+    "@deepseek-ai/dsh": {
+      "optional": true
+    }
+  }
+}

@@ -1,0 +1,15 @@
+node_modules/
+.venv/
+__pycache__/
+*.pyc
+.env
+.env.*
+!.env.example
+data/
+media/
+*.log
+*.pid
+provider.json
+install.json
+package-rebuild*/
+*.tgz

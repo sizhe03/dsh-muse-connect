@@ -1,0 +1,169 @@
+// Local bridge process helpers. Keeps all generated state under MUSE_CONNECT_HOME and
+// only ever launches a loopback uvicorn service from an operator-supplied checkout.
+import { spawn, spawnSync } from 'node:child_process';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync, chmodSync } from 'node:fs';
+import { join } from 'node:path';
+
+const ENV_KEYS = [
+  'MUSE2API_KEY', 'MUSE2API_HOST', 'MUSE2API_PORT', 'MUSE2API_CDP_PORT', 'MUSE2API_CHROMIUM',
+  'MUSE2API_PROFILE_ROOT', 'MUSE2API_HOME', 'PI_NATIVE_FIRST_BYTE_TIMEOUT', 'PI_NATIVE_TURN_TIMEOUT',
+];
+
+export function defaultChromium(env = process.env) {
+  const candidates = [
+    env.MUSE2API_CHROMIUM,
+    env.MUSE_CONNECT_CHROMIUM,
+    'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+    'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
+    'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+    'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
+  ].filter(Boolean);
+  return candidates.find(p => existsSync(p)) || candidates[0] || '';
+}
+
+/** Build the environment consumed by the patched muse2api checkout. */
+export function bridgeEnv(cfg, env = process.env) {
+  if (!cfg.backendDir) throw new Error('bridge backend directory is not configured; run `init --backend <muse2api-dir>`');
+  if (!existsSync(join(cfg.backendDir, 'app.py'))) throw new Error(`muse2api app.py not found under ${cfg.backendDir}`);
+  const url = new URL(cfg.baseUrl);
+  return {
+    MUSE2API_KEY: cfg.apiKey,
+    MUSE2API_HOST: url.hostname.replace(/^\[|\]$/g, ''),
+    MUSE2API_PORT: url.port || '80',
+    MUSE2API_CDP_PORT: String(cfg.cdpPort),
+    MUSE2API_CHROMIUM: cfg.chromiumPath || defaultChromium(env),
+    MUSE2API_PROFILE_ROOT: join(cfg.home, 'bridge-profiles'),
+    MUSE2API_HOME: cfg.backendDir,
+    PI_NATIVE_FIRST_BYTE_TIMEOUT: String(env.PI_NATIVE_FIRST_BYTE_TIMEOUT || '180'),
+    PI_NATIVE_TURN_TIMEOUT: String(env.PI_NATIVE_TURN_TIMEOUT || Math.ceil((cfg.requestTimeoutMs ?? 1800000) / 1000)),
+  };
+}
+
+/** Update only the keys we own, preserving any unrelated lines in an existing .env. */
+export function upsertEnv(text, values) {
+  const pending = new Map(Object.entries(values).filter(([k]) => ENV_KEYS.includes(k)));
+  const seen = new Set();
+  const lines = String(text || '').replace(/^\uFEFF/, '').split(/\r?\n/);
+  const out = [];
+  for (const line of lines) {
+    const m = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=/.exec(line);
+    if (m && seen.has(m[1])) continue;
+    if (m && pending.has(m[1])) {
+      out.push(`${m[1]}=${pending.get(m[1])}`);
+      seen.add(m[1]);
+      pending.delete(m[1]);
+    } else if (line.length || out.length) out.push(line);
+  }
+  while (out.length && out[out.length - 1] === '') out.pop();
+  for (const [k, v] of pending) out.push(`${k}=${v}`);
+  return out.join('\n') + '\n';
+}
+
+export function writeBridgeEnv(cfg) {
+  const env = bridgeEnv(cfg);
+  const file = join(cfg.backendDir, '.env');
+  let old = '';
+  if (existsSync(file)) old = readFileSync(file, 'utf8');
+  writeFileSync(file, upsertEnv(old, env), { mode: 0o600 });
+  try { chmodSync(file, 0o600); } catch {}
+  return file;
+}
+
+export function readPid(home) {
+  const file = join(home, 'bridge.pid');
+  if (!existsSync(file)) return 0;
+  const pid = Number(readFileSync(file, 'utf8').trim());
+  return Number.isInteger(pid) && pid > 0 ? pid : 0;
+}
+
+export function pidAlive(pid) {
+  if (!pid) return false;
+  try { process.kill(pid, 0); return true; } catch (e) { return e?.code === 'EPERM'; }
+}
+
+export function bridgeHealth(cfg, timeoutMs = 2500) {
+  return fetch(`${cfg.baseUrl}/admin/accounts`, {
+    headers: { authorization: `Bearer ${cfg.apiKey}` }, signal: AbortSignal.timeout(timeoutMs),
+  }).then(async res => ({ ok: res.ok, status: res.status, body: res.ok ? await res.json().catch(() => null) : null }))
+    .catch(error => ({ ok: false, status: 0, error: String(error?.message || error), body: null }));
+}
+
+function accountCount(body) {
+  if (Array.isArray(body)) return body.length;
+  if (Array.isArray(body?.accounts)) return body.accounts.length;
+  return null;
+}
+
+export function tailFile(file, maxChars = 2400) {
+  try { const s = readFileSync(file, 'utf8'); return s.slice(-maxChars); } catch { return ''; }
+}
+
+export async function startBridge(cfg, { waitMs = 25000 } = {}) {
+  const home = cfg.home;
+  mkdirSync(home, { recursive: true });
+  const env = bridgeEnv(cfg);
+  const pidFile = join(home, 'bridge.pid');
+  const logFile = join(home, 'bridge.log');
+  const oldPid = readPid(home);
+  if (oldPid && pidAlive(oldPid)) {
+    const health = await bridgeHealth(cfg);
+    if (health.ok) return { started: false, alreadyRunning: true, pid: oldPid, log: logFile, health };
+    throw new Error(`bridge pid ${oldPid} is still alive but not healthy at ${cfg.baseUrl}; run \`bridge stop\` first`);
+  }
+  if (oldPid) rmSync(pidFile, { force: true });
+  const python = cfg.pythonPath || join(cfg.backendDir, 'venv', 'Scripts', 'python.exe');
+  if (!existsSync(python)) throw new Error(`Python runtime not found: ${python}`);
+  const fd = openSync(logFile, 'a');
+  let child;
+  try {
+    child = spawn(python, ['-m', 'uvicorn', 'app:app', '--host', env.MUSE2API_HOST, '--port', env.MUSE2API_PORT], {
+      cwd: cfg.backendDir, env: { ...process.env, ...env }, detached: true, windowsHide: true,
+      stdio: ['ignore', fd, fd],
+    });
+  } finally { closeSync(fd); }
+  if (!child.pid) throw new Error('bridge process did not start');
+  child.unref();
+  writeFileSync(pidFile, `${child.pid}\n`, { mode: 0o600 });
+  const deadline = Date.now() + waitMs;
+  let health = { ok: false };
+  while (Date.now() < deadline) {
+    if (!pidAlive(child.pid)) throw new Error(`bridge exited during startup; log tail:\n${tailFile(logFile)}`);
+    health = await bridgeHealth(cfg);
+    if (health.ok) return { started: true, pid: child.pid, log: logFile, health };
+    await new Promise(r => setTimeout(r, 400));
+  }
+  throw new Error(`bridge did not become healthy within ${waitMs} ms; log tail:\n${tailFile(logFile)}`);
+}
+
+export function stopBridge(cfg) {
+  const pid = readPid(cfg.home);
+  const pidFile = join(cfg.home, 'bridge.pid');
+  if (!pid) return { stopped: false, reason: 'no pid file' };
+  if (!pidAlive(pid)) { rmSync(pidFile, { force: true }); return { stopped: false, reason: 'process already gone', pid }; }
+  if (process.platform === 'win32') {
+    // Only terminate the process tree we created: verify its command line before taskkill.
+    const ps = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `(Get-CimInstance Win32_Process -Filter "ProcessId=${pid}").CommandLine`], { encoding: 'utf8', windowsHide: true, timeout: 15000 });
+    const cmd = String(ps.stdout || '');
+    if (!/uvicorn/i.test(cmd) || !/app:app/i.test(cmd)) {
+      throw new Error(`pid ${pid} does not look like the Muse bridge; refusing to stop it`);
+    }
+    spawnSync('taskkill.exe', ['/PID', String(pid), '/T', '/F'], { encoding: 'utf8', windowsHide: true, timeout: 20000 });
+  } else {
+    try { process.kill(-pid, 'SIGTERM'); } catch { try { process.kill(pid, 'SIGTERM'); } catch {} }
+  }
+  const deadline = Date.now() + 8000;
+  while (Date.now() < deadline && pidAlive(pid)) spawnSync(process.platform === 'win32' ? 'cmd.exe' : 'sh', process.platform === 'win32' ? ['/c', 'ping -n 1 127.0.0.1 >nul'] : ['-c', 'sleep 0.2'], { windowsHide: true });
+  const alive = pidAlive(pid);
+  if (!alive) rmSync(pidFile, { force: true });
+  return { stopped: !alive, pid, stillAlive: alive };
+}
+
+export async function bridgeStatus(cfg) {
+  const pid = readPid(cfg.home);
+  const alive = pidAlive(pid);
+  const health = await bridgeHealth(cfg);
+  return {
+    running: alive && health.ok, pid: alive ? pid : null, healthy: health.ok, httpStatus: health.status || 0,
+    accounts: accountCount(health.body), log: join(cfg.home, 'bridge.log'),
+  };
+}

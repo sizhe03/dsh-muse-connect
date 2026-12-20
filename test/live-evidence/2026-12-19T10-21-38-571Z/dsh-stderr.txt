@@ -1,0 +1,14 @@
+[dsh-muse-connect] turn_start { nodeId: 'dsh-muse-connect-mxu9p5cm' }
+[dsh-muse-connect] node { registered: true, error: null }
+[dsh-muse-connect] invoke {
+  requestId: '6b4fff1a-8a69-4dd6-83fd-dbe0623731b4',
+  command: 'dsh_probe'
+}
+[dsh-muse-connect] tool_call { id: '6b4fff1a-8a69-4dd6-83fd-dbe0623731b4', name: 'dsh_probe' }
+[dsh-muse-connect] post_result { requestId: '6b4fff1a-8a69-4dd6-83fd-dbe0623731b4', ok: true }
+[dsh-muse-connect] invoke_ack {
+  requestId: '6b4fff1a-8a69-4dd6-83fd-dbe0623731b4',
+  response: { resolved: true, submission_status: 'completed' }
+}
+[dsh-muse-connect] done { status: 'completed', elapsedMs: 134450 }
+[dsh-muse-connect] final_text { chars: 32 }

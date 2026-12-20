@@ -1,0 +1,32 @@
+{
+  "runId": "2026-12-19T10-21-38-571Z",
+  "nonce": "N-0e4f4eecab30aa53",
+  "startedAt": "2026-12-19T10:21:38.574Z",
+  "evidenceDir": "E:\\dsh-chajian\\dsh-muse-connect\\test\\live-evidence\\2026-12-19T10-21-38-571Z",
+  "pass": true,
+  "prompt": "Run the single dsh_probe tool with nonce N-0e4f4eecab30aa53 and report only the receipt it returns.",
+  "durationSeconds": 138,
+  "exitCode": 0,
+  "signal": null,
+  "toolCalls": [
+    {
+      "tool": "dsh_probe",
+      "callId": "6b4fff1a-8a69-4dd6-83fd-dbe0623731b4",
+      "input": {
+        "nonce": "N-0e4f4eecab30aa53"
+      }
+    }
+  ],
+  "toolResults": [
+    {
+      "callId": "6b4fff1a-8a69-4dd6-83fd-dbe0623731b4",
+      "status": "completed"
+    }
+  ],
+  "probeExecuted": true,
+  "receiptPrefix": "OFFLINE-RECEIPT-D6…",
+  "callIdMatches": true,
+  "finalText": "OFFLINE-RECEIPT-D63CE1D11014F4C9",
+  "finalContainsReceipt": true,
+  "completed": true
+}

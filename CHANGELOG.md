@@ -1,0 +1,125 @@
+# Changelog
+
+## 发布提示
+
+- dsh-muse-media 继续负责显式的 muse_connect_image / muse_connect_video 媒体任务。
+- dsh-muse-connect Alpha.20 是 Muse 对话模型 provider。选中模型后，普通对话和 DSH 工具回合都可能消耗 Muse 账号额度。
+- 发布时优先使用小号或专门测试账号，大号不建议使用。两者应安装在独立 profile，避免同名包覆盖。
+
+## 0.2.0-alpha.20 — 2026-12-20
+
+- Confirm terminal Muse session status after the text stream ends. Keep the device online while the remote thread is still running.
+- Retrieve assistant image and video presentations from the current tool-enabled turn. Check size and signature, publish without overwriting, and append the actual local paths to the final answer. Upgrading requires the bundled Python bridge.
+
+## 0.2.0-alpha.19 — 2026-12-20
+
+- Provide the default DSH image pricing and target hooks so switching an existing text conversation to Muse can pass the context budget check. Input remains text-only.
+
+## 0.2.0-alpha.18 — 2026-12-20
+
+- Recover once after an idle timeout only when a node warning occurred, remote cancellation is confirmed, and no tool call was accepted. Keep hard and receipt timeouts terminal, and never replay tool effects.
+- Keep the Python integration test from leaving `__pycache__` artifacts in the vendored bridge snapshot.
+
+## 0.2.0-alpha.17 — 2026-12-20
+
+- Forward primary conversation text as it arrives. Close text blocks before tool calls, append only compatible history suffixes, and release abandoned iterators.
+
+## 0.2.0-alpha.16 — 2026-12-20
+
+- Stop before sending a tool-enabled prompt if initial registration fails. Prioritize queued results and report periodic registration and heartbeat failures separately. Probe once early on stream loss and report recovery only after both calls succeed.
+
+## 0.2.0-alpha.15 — 2026-12-20
+
+- Explain how to restart the local bridge after a lost connection. Flag unconfirmed remote cancellation and possible tool effects. Keep the original cause for diagnostics and never replay the failed turn.
+
+## 0.2.0-alpha.14 — 2026-12-20
+
+- Correlate positive gateway receipts per invocation. Reject unconfirmed delivery without replay.
+- Retain bounded tool history and progress after the last user message. Mark truncated tool and system text.
+
+## 0.2.0-alpha.13 — 2026-12-20
+
+- Separate queue, idle and hard limits. Pass both active budgets to the Python bridge.
+- Cancel the owned turn on expiry or a held upstream timeout. Never replay an accepted prompt.
+
+## 0.2.0-alpha.12 — 2026-12-20
+
+- Bind DSH cancellation across tool execution. Drop only the matching turn, interrupt busy waits and cancel tool result uploads on stop.
+- Add unique per-turn client identities and a bridge turn response header. Allow scoped cancellation before Muse assigns a session.
+- Confirm cancellation only after host cleanup and account release. Skip the normal grace period for cancelled hosts.
+
+## 0.2.0-alpha.11 — 2026-12-19
+
+- Coalesce concurrent model discovery and validate catalogs before caching. Isolate bridge caches by account and surface worker failures.
+- Wait up to 30 seconds for the account and a browser slot without holding either resource while waiting. Record the operation type and duration, and prevent overlapping settings polls.
+- Report quota freshness separately from session validity. Correct the DPAPI indicator for plaintext records and environment overrides.
+- Clear stale test results when the bridge goes offline and allow immediate interaction while its model list warms up.
+- Distinguish confirmed and unconfirmed cancellation. Surface rejected tool receipts without replaying the operation.
+
+## 0.2.0-alpha.10 — 2026-12-19
+
+- Account list now exposes a sanitized quota summary parsed from the bridge account cache: plan, weekly used percent, weekly reset, extra quota used percent, extra remaining, extra expiry and checked time. Raw quota panel text, menu items and account metadata are never returned.
+- Muse Connect account rows display plan/weekly usage/reset and extra quota usage/remaining when available (updated by the `检测` action).
+- Added tests for quota parsing from the observed Chinese panel text, null quota handling, and ensuring raw text such as “Meta 账户”/“升级” does not reach the browser (18 tests total).
+
+## 0.2.0-alpha.9 — 2026-12-19
+
+- Muse Connect account rows now provide `检测` (bridge `POST /admin/accounts/{id}/test`) and `停用`/`启用` (bridge `PATCH /admin/accounts/{id}` with `{enabled}`), alongside the two-step remove action.
+- Setup service validates `set-account-enabled` (`id` + boolean `enabled`) and `test-account` (`id`), requires a healthy bridge, and keeps only the latest test summary `{id, at, ok, message}` for the card.
+- Card shows testing progress, reflects bridge-updated account health (`正常`/`异常`/`已停用`/`已导入`), uses a neutral dot for disabled accounts and displays the latest test result.
+- Extended setup tests for enable/disable, test result handling and invalid payloads (18 tests total).
+
+## 0.2.0-alpha.8 — 2026-12-19
+
+- Muse Connect settings card now lists connected accounts with label, health, enabled state and use count; each removal requires an explicit second confirmation (`移除` → `确认移除` / `取消`).
+- Added `remove-account` to the authenticated setup action allowlist with a validated account id and bridge-side `DELETE /admin/accounts/{id}`.
+- Added a collapsible recent bridge log viewer (last 100 lines / 12 KB) with redaction of `m2a_` keys, Cookie/hatch_sess values, Authorization lines and Bearer tokens.
+- Account list is sanitized to id, label, enabled, ok, useCount and lastUsed; cookie values, expiry maps and other bridge metadata never reach the browser.
+- Added tests for safe account mapping, removal validation, log redaction and updated client controls (18 tests total).
+
+## 0.2.0-alpha.7 — 2026-12-19
+
+- Added a DSH Web settings card for the Muse model provider (`settings.section`, `settings.section.icon`, `plugins.bundle.config`): shows bridge health, connected account count, selected model/catalog, DPAPI key status and sign-in state.
+- Added authenticated loopback-only setup route `/plugins/dsh-muse-connect/setup` with explicit action allowlist: refresh, start bridge, stop bridge and open isolated Chrome login. It rejects non-local requests, bad Origin, missing `x-muse-setup` header, oversized bodies and unknown fields.
+- Settings card polls every 2.5 seconds, shows login progress, disables concurrent login windows and never returns API keys, cookies or account metadata.
+- Added unit tests for safe status, start/stop/login state, route security and client registration; real DSH Web UI verification is recorded separately.
+
+## 0.2.0-alpha.6 — 2026-12-19
+
+- Raised the default gateway/tool wait to 300 seconds and made promotion-capable tools (`timeoutMs` + `run_in_background`) return a background job 10 seconds before the Muse gateway's ~120-second device-request deadline. This prevents long pwsh commands from losing their result as `stale_request`.
+- Real-account 135-second pwsh test now returns a background job at 110 seconds, `invoke_ack` is `resolved:true`, Muse calls `job_output`, receives `OVER-TOOL-TIMEOUT-9D3B` with exit code 0 and reports it in the final answer.
+- `account_busy` retries for unaccepted POSTs now continue for the active turn's budget (up to 40 attempts, retry_after_s <= 60) instead of giving up after two short grace windows. Real two-session concurrency passed after 23 busy waits on the queued session.
+- Added tests for gateway timeout margin, promotion budget fitting, queued parallel invokes, and repeated account-busy retries (13 tests total).
+
+## 0.2.0-alpha.5 — 2026-12-19
+
+- Fixed pi-native device-node registration on persistent browser connections: after the initial `node.register` succeeds, the keep-alive timer starts immediately instead of `pump()` registering the same node a second time. This removes DSH Web `node re-register` warnings and restores tool invocation after a Web turn.
+- Verified in real DSH Web GUI with a real Muse account: write approval card → 允许一次; edit approval card → 允许一次; final file exact content. Deny card → 拒绝; no file created and Muse quoted the rejection.
+- Added static regression assertion for the registration timer fix and updated the vendored `pi_native.py` hash.
+
+## 0.2.0-alpha.4 — 2026-12-19
+
+- Bundled the pinned patched `muse2api` + `pi-native` bridge runtime under `vendor/bridge/muse2api` with MIT notices and recorded source commits/hashes.
+- Added `run.mjs bridge install`: copies the bundled bridge into `$MUSE_CONNECT_HOME/bridge/muse2api`, creates a private Python venv, installs `requirements.txt`, writes an owner-only install manifest and configures the provider (DPAPI key + bridge `.env`) automatically; `--start` also launches the bridge and waits for health.
+- Installer refuses a non-empty target and removes a failed fresh target; added vendored snapshot integrity, path mapping, refusal and cleanup tests.
+- Real full installation from the bundled source passed: venv creation, pip dependency installation, automatic config, bridge health HTTP 200 and clean stop.
+
+## 0.2.0-alpha.3 — 2026-12-19
+
+- Provider bridge keys are now protected with Windows DPAPI (`apiKeyProtected`) instead of plaintext `apiKey`; legacy plaintext configs are read and migrated on the next `init`.
+- Added managed local bridge commands: `run.mjs bridge start|stop|status|env`. `init --backend <dir> --python <python.exe>` writes the bridge `.env` from the protected key and starts the patched loopback uvicorn service with its own PID and log files.
+- `bridge stop` verifies the PID command line before terminating the process tree; bridge status reports health and account count without exposing credentials.
+- Added DPAPI/config compatibility, loopback bridge environment, `.env` merge and real managed start/status/stop lifecycle checks.
+
+## 0.2.0-alpha.2 — 2026-12-19
+
+- Retry only a pre-send `503 account_busy` response after the bridge's `retry_after_s` grace window; never resend an accepted Muse turn.
+- Added adapter resilience tests for pre-send account-busy waiting and AbortSignal cancellation posting `/pi/v1/thread/cancel`.
+- Real-account built-in tool regression passed for read/glob/grep, write/edit with DSH approval allow/deny, short pwsh, 35-second pwsh, same-turn multi-tool calls and real Muse cancellation.
+- Documented remaining Alpha limits (human GUI approval, longer tools, concurrent sessions, credential storage, bridge packaging).
+
+## 0.2.0-alpha.1 — 2026-12-19
+
+- Initial personal Muse provider under the dsh-muse-connect name.
+- Dynamic model catalog, DSH tool schema → Muse `commands_v2`, tool-call/result correlation, persistent Muse turn, cancellation, init/status CLI and isolated Chrome login importer.
+- Offline real-DSH regression with two scripted tool calls and live real-account `dsh_probe` receipt verification.

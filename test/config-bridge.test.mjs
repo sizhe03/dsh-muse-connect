@@ -1,0 +1,68 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { protectSecret, unprotectSecret, DPAPI_SCHEMA } from '../src/dpapi.js';
+import { loadConfig } from '../src/config.js';
+import { bridgeEnv, upsertEnv, writeBridgeEnv, pidAlive } from '../src/bridge.js';
+
+test('DPAPI protects and unprotects the bridge key without storing plaintext', () => {
+  if (process.platform !== 'win32') return;
+  const secret = 'm2a_dpapi_roundtrip_' + 'x'.repeat(16);
+  const record = protectSecret(secret);
+  assert.equal(record.schema, DPAPI_SCHEMA);
+  assert.equal(record.plain, undefined);
+  assert.equal(JSON.stringify(record).includes(secret), false);
+  assert.equal(unprotectSecret(record), secret);
+  assert.notEqual(protectSecret(secret).protected, record.protected, 'DPAPI should use a fresh salt each time');
+});
+
+test('loadConfig reads legacy plaintext, DPAPI records and environment overrides', () => {
+  const home = mkdtempSync(join(tmpdir(), 'muse-config-'));
+  try {
+    const env = { ...process.env, MUSE_CONNECT_HOME: home };
+    writeFileSync(join(home, 'provider.json'), JSON.stringify({ baseUrl: 'http://127.0.0.1:18620', apiKey: 'legacy-key', backendDir: 'B' }));
+    assert.equal(loadConfig(env).apiKey, 'legacy-key');
+    assert.equal(loadConfig(env).protected, false);
+    if (process.platform === 'win32') {
+      writeFileSync(join(home, 'provider.json'), JSON.stringify({ baseUrl: 'http://127.0.0.1:18620', apiKeyProtected: protectSecret('sealed-key') }));
+      const cfg = loadConfig(env);
+      assert.equal(cfg.apiKey, 'sealed-key');
+      assert.equal(cfg.protected, true);
+      assert.equal(readFileSync(join(home, 'provider.json'), 'utf8').includes('sealed-key'), false);
+      const overridden = loadConfig({ ...env, MUSE_CONNECT_BRIDGE_KEY: 'override' });
+      assert.equal(overridden.apiKey, 'override');
+      assert.equal(overridden.protected, false);
+    }
+    assert.throws(() => loadConfig({ ...env, MUSE_CONNECT_BRIDGE_URL: 'https://muse.ai' }), /loopback/);
+  } finally { rmSync(home, { recursive: true, force: true }); }
+});
+
+test('bridge env stays loopback and .env updates preserve unrelated settings', () => {
+  const home = mkdtempSync(join(tmpdir(), 'muse-bridge-env-'));
+  try {
+    const backendDir = join(home, 'backend'); mkdirSync(backendDir);
+    writeFileSync(join(backendDir, 'app.py'), '# fixture\n');
+    const cfg = { home, backendDir, baseUrl: 'http://127.0.0.1:18621', apiKey: 'm2a_test', cdpPort: 19221, chromiumPath: 'C:\\Chrome\\chrome.exe', pythonPath: '' };
+    const env = bridgeEnv(cfg, { PI_NATIVE_FIRST_BYTE_TIMEOUT: '200' });
+    assert.equal(env.MUSE2API_HOST, '127.0.0.1');
+    assert.equal(env.MUSE2API_PORT, '18621');
+    assert.equal(env.MUSE2API_KEY, 'm2a_test');
+    assert.equal(env.MUSE2API_CDP_PORT, '19221');
+    assert.equal(env.MUSE2API_PROFILE_ROOT, join(home, 'bridge-profiles'));
+    assert.equal(env.PI_NATIVE_FIRST_BYTE_TIMEOUT, '200');
+    assert.equal(env.PI_NATIVE_TURN_TIMEOUT, '1800');
+    const merged = upsertEnv('KEEP=one\nMUSE2API_PORT=1\n# note\nMUSE2API_PORT=2\n', env);
+    assert.match(merged, /^KEEP=one$/m);
+    assert.match(merged, /^# note$/m);
+    assert.equal((merged.match(/^MUSE2API_PORT=/gm) || []).length, 1);
+    assert.match(merged, /^MUSE2API_PORT=18621$/m);
+    writeFileSync(join(backendDir, '.env'), 'KEEP=one\n');
+    const file = writeBridgeEnv(cfg);
+    const text = readFileSync(file, 'utf8');
+    assert.match(text, /^KEEP=one$/m);
+    assert.match(text, /^MUSE2API_KEY=m2a_test$/m);
+    assert.equal(pidAlive(0), false);
+  } finally { rmSync(home, { recursive: true, force: true }); }
+});

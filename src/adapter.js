@@ -1,0 +1,203 @@
+import { readCatalog } from './catalog.js';
+import { buildMusePrompt, textOf } from './prompt.js';
+import { toolsToCommands, decodeToolArguments, fitToolBudget, toolCatalogForPrompt } from './tool-schema.js';
+import { MuseTurn } from './turn.js';
+
+const FALLBACK_MODEL = Object.freeze({ id: 'auto/auto', provider: 'auto', model: 'auto', display_name: 'Auto', context_window_tokens: 350000 });
+
+function modelName(displayName, model) {
+  return `${displayName} · ${model.display_name || model.id}`;
+}
+
+export function createMuseAdapter(config, { debug = (...args) => { if (process.env.MUSE_CONNECT_DEBUG === '1') console.error('[dsh-muse-connect]', ...args); } } = {}) {
+  const turns = new Map();
+  async function resolveModel(provider, model) {
+    let info = null;
+    try { info = (await readCatalog(config)).models.find(m => m.id === model) || null; } catch (error) { debug('catalog_unavailable', String(error?.message || error).slice(0, 120)); }
+    if (!info && model !== 'muse' && model !== 'auto') info = FALLBACK_MODEL.id === model ? FALLBACK_MODEL : { id: model, display_name: model, context_window_tokens: 350000 };
+    if (!info) info = FALLBACK_MODEL;
+    return {
+      provider, id: model || info.id, name: modelName(config.displayName, info),
+      inputModalities: ['text'], context: { contextWindow: Number(info.context_window_tokens) || 350000 }, defaultMaxTokens: 32768,
+    };
+  }
+
+  async function* streamAux(opts) {
+    const prompt = buildMusePrompt(opts, { nodeId: config.nodeId, nodeDisplayName: config.nodeDisplayName, toolCatalog: '', maxHistoryChars: config.maxHistoryChars, maxSystemChars: config.maxSystemChars });
+    const turn = new MuseTurn(config, { prompt, node: null, debug });
+    turn.start();
+    let idx = 0;
+    while (true) {
+      const ev = await turn.next(opts.signal);
+      if (ev.type === 'error' || ev.type === '__closed') {
+        if (!turn.finished) throw turn.error || new Error('Muse auxiliary request ended without a response');
+      }
+      if (ev.type === 'done' || ev.type === '__closed') {
+        if (turn.status && turn.status !== 'completed') throw turn.error || new Error(`Muse auxiliary turn ended with ${turn.status}`);
+        const text = turn.finalText;
+        if (!text) throw turn.error || new Error('Muse returned no text');
+        yield { type: 'block-start', index: idx, blockType: 'text' };
+        yield { type: 'text-delta', index: idx, text };
+        yield { type: 'block-end', index: idx, block: { type: 'text', text } };
+        yield { type: 'finish', reason: { kind: 'stop' } };
+        return;
+      }
+      // Auxiliary requests never expose device tools.
+      if (ev.type === 'invoke') { try { await turn.postResult(ev, false, 'Tool use is disabled for this auxiliary request.'); } catch {} }
+    }
+  }
+
+  async function* stream(opts) {
+    opts?.signal?.throwIfAborted();
+    if (opts?.purpose) { yield* streamAux(opts); return; }
+    const key = opts?.sessionId || opts?.session?.id || 'default';
+    let state = turns.get(key);
+    const makeState = (input, recoveryNote = '') => {
+      const tools = Array.isArray(input?.tools) ? input.tools : [];
+      const timed = tools.filter(t => t && t.name && Number.isFinite(Number(t.timeoutMs))).map(t => `${t.name}=${Number(t.timeoutMs)}`);
+      if (timed.length) debug('tool_budgets', { configured: config.toolTimeoutMs, tools: timed.join(',') });
+      const { commands, entries } = toolsToCommands(tools, { timeoutMs: config.toolTimeoutMs });
+      const hasTools = Object.keys(commands).length > 0;
+      const nodeId = config.nodeId + '-' + Date.now().toString(36);
+      let prompt = buildMusePrompt(input, { nodeId, nodeDisplayName: config.nodeDisplayName, toolCatalog: hasTools ? toolCatalogForPrompt(tools) : '', maxHistoryChars: config.maxHistoryChars, maxSystemChars: config.maxSystemChars });
+      if (recoveryNote) prompt += `\n\n--- Recovery note ---\n${recoveryNote}`;
+      const node = hasTools ? { node_id: nodeId, display_name: config.nodeDisplayName, platform: 'windows', commands_v2: commands } : null;
+      const requested = input?.model && input.model !== 'muse' && input.model !== 'auto' ? input.model : null;
+      return { turn: new MuseTurn(config, { prompt, node, model: requested, debug }), entries, recoveries: 0 };
+    };
+    if (!state) {
+      state = makeState(opts);
+      turns.set(key, state);
+      state.turn.start();
+    }
+    const forget = () => { if (turns.get(key) === state) turns.delete(key); };
+    state.turn.bindSignal(opts?.signal, forget);
+
+    // Deliver DSH tool results to the pending Muse device invocations.
+    const messages = Array.isArray(opts?.messages) ? opts.messages : [];
+    for (const msg of messages) {
+      if (msg?.role !== 'tool' || !state.turn.pending.has(msg.toolCallId)) continue;
+      const invocation = state.turn.pending.get(msg.toolCallId);
+      const text = textOf(msg.content);
+      try { await state.turn.postResult(invocation, !msg.isError, text); }
+      catch (error) {
+        forget();
+        await state.turn.cancel();
+        throw state.turn.error || error;
+      }
+    }
+
+    // Text block indices are local to a DSH step. The Muse stream spans steps.
+    let idx = 0, text = '', handedOff = false;
+    function* append(delta) {
+      if (!delta) return;
+      if (!text) yield { type: 'block-start', index: idx, blockType: 'text' };
+      opts.signal?.throwIfAborted();
+      text += delta;
+      yield { type: 'text-delta', index: idx, text: delta };
+    }
+    function* closeText() {
+      if (text) yield { type: 'block-end', index: idx++, block: { type: 'text', text } };
+    }
+    try {
+      while (true) {
+        const ev = await state.turn.next(opts?.signal);
+        if (ev.type === 'text') {
+          yield* append(ev.delta);
+          continue;
+        }
+        if (ev.type === 'invoke') {
+          let call;
+          try { call = decodeToolArguments(ev.command, ev.params, state.entries); }
+          catch (error) {
+            // Invalid or unknown device command: report the failure back to Muse, never execute it.
+            try { await state.turn.postResult(ev, false, error.message); }
+            catch (delivery) { forget(); await state.turn.cancel(); throw state.turn.error || delivery; }
+            continue;
+          }
+          call = fitToolBudget(ev.command, call, state.entries, ev.timeoutMs);
+          yield* closeText();
+          opts.signal?.throwIfAborted();
+          debug('tool_call', { id: ev.requestId, name: call.name });
+          yield { type: 'block-start', index: idx, blockType: 'tool-call' };
+          yield { type: 'tool-call-delta', index: idx, id: ev.requestId, name: call.name, argumentsDelta: call.arguments };
+          yield { type: 'block-end', index: idx, block: { type: 'tool-call', id: ev.requestId, name: call.name, arguments: call.arguments } };
+          handedOff = true;
+          yield { type: 'finish', reason: { kind: 'tool-calls' } };
+          return;
+        }
+        if (ev.type === 'error') {
+          const info = await state.turn.failureInfo();
+          const canRecover = info.code === 'MUSE_IDLE_TIMEOUT' && info.phase === 'idle'
+            && info.nodeWarnings > 0 && info.confirmed
+            && info.pending === 0 && info.receipts === 0 && info.toolCalls === 0
+            && state.recoveries < 1;
+          if (canRecover) {
+            debug('idle_recovery_start', { nodeWarnings: info.nodeWarnings, recovery: state.recoveries + 1 });
+            const next = makeState(opts, 'The previous Muse attempt was cancelled after an idle timeout following a transient device-node warning. No tool call was accepted. Continue the current user request from scratch.');
+            next.recoveries = state.recoveries + 1;
+            state = next;
+            turns.set(key, state);
+            state.turn.start();
+            debug('idle_recovery_ready', { recovery: state.recoveries });
+            continue;
+          }
+          debug('idle_recovery_skip', { code: info.code, phase: info.phase, confirmed: info.confirmed, nodeWarnings: info.nodeWarnings, pending: info.pending, receipts: info.receipts, toolCalls: info.toolCalls, recoveries: state.recoveries });
+          forget();
+          throw state.turn.error || new Error('Muse upstream error');
+        }
+        if (ev.type === 'done' || ev.type === '__closed') {
+          if (!state.turn.finished) {
+            forget();
+            throw state.turn.error || new Error('Muse bridge closed before the turn completed');
+          }
+          forget();
+          if (state.turn.status !== 'completed') throw state.turn.error || new Error(`Muse turn ended with ${state.turn.status || 'unknown'}`);
+          const full = state.turn.finalText;
+          if (!full) throw new Error('Muse returned no final text');
+          yield* append(full.slice(state.turn.streamText.length));
+          yield* closeText();
+          opts.signal?.throwIfAborted();
+          debug('final_text', { chars: full.length });
+          yield { type: 'finish', reason: { kind: 'stop' } };
+          return;
+        }
+      }
+    } finally {
+      // Early iterator.return() must release the turn even without an AbortSignal.
+      if (!handedOff) {
+        forget();
+        if (!state.turn.finished && !state.turn.closed) void state.turn.cancel();
+      }
+    }
+  }
+
+  return {
+    providerInfo(provider) { return { id: provider, name: config.displayName }; },
+    providerRetryPolicy() { return Object.freeze({ mode: 'normal', maxRetries: 0, retryableCodes: Object.freeze([]), initialDelayMs: 700, maxDelayMs: 8000, jitterRatio: 0.2 }); },
+    // Mirror LlmAdapter defaults. DSH queries pricing during text-only model switches.
+    imageRequestPricing() { return undefined; },
+    imageRequestTarget(_provider, _model, image) {
+      return {
+        width: image.width, height: image.height,
+        maxImageBytes: image.bytes, imageTargetBytes: image.bytes,
+      };
+    },
+    async listModels(provider) {
+      let catalog;
+      try { catalog = await readCatalog(config); } catch { catalog = { models: [FALLBACK_MODEL] }; }
+      return catalog.models.map(m => ({ provider, id: m.id, name: modelName(config.displayName, m), description: `个人版 Muse 账号模型（网关标识 ${m.id}）`, inputModalities: ['text'] }));
+    },
+    resolveModel,
+    async prepareCall(provider, model) {
+      const resolved = await resolveModel(provider, model);
+      return { model: resolved, stream: options => stream({ ...options, model: options?.model ?? resolved.id }) };
+    },
+    stream,
+    async close() {
+      const active = [...turns.values()];
+      turns.clear();
+      await Promise.all(active.map(state => state.turn.cancel()));
+    },
+  };
+}
