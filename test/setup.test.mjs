@@ -22,6 +22,7 @@ test('settings status exposes only safe bridge, account count, model and login s
     const config = { ...cfg, baseUrl: `http://127.0.0.1:${server.address().port}` };
     const service = new SetupService(config, { status: async () => ({ running: true, healthy: true, httpStatus: 200, accounts: 1 }) });
     const view = await service.inspect();
+    assert.equal(view.versions.match, null);
     assert.deepEqual(view.bridge, { url: config.baseUrl, running: true, healthy: true, httpStatus: 200, accounts: 1 });
     assert.deepEqual(view.models, ['auto/auto']); assert.equal(view.selectedModel, 'auto/auto');
     assert.equal(view.keyProtected, true); assert.equal(view.login.running, false);

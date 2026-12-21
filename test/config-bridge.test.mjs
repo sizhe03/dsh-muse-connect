@@ -28,12 +28,12 @@ test('upgrade preflight distinguishes an idle stopped bridge from an active turn
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const backendDir = join(home, 'backend'); mkdirSync(join(backendDir, 'data'), { recursive: true });
   writeFileSync(join(backendDir, 'version.json'), JSON.stringify({ version: '1.6.17' }));
+  writeFileSync(join(backendDir, 'app.py'), '');
   mkdirSync(join(home, 'bridge'), { recursive: true });
   writeFileSync(join(home, 'bridge', 'install.json'), JSON.stringify({ version: '0.2.0-alpha.20' }));
   writeFileSync(join(backendDir, 'data', 'accounts.json'), JSON.stringify({ schema: 'dsh-muse-connect/accounts/dpapi-user/v1', protected: 'opaque' }));
   const cfg = { home, backendDir, baseUrl: 'http://127.0.0.1:1', apiKey: 'test-key' };
   t.mock.method(globalThis, 'fetch', async url => {
-    if (url.endsWith('/admin/accounts')) return Response.json({ accounts: [] });
     throw new Error('bridge stopped');
   });
   let check = await bridgeUpgradeCheck(cfg, '0.2.0-alpha.21');
@@ -41,10 +41,11 @@ test('upgrade preflight distinguishes an idle stopped bridge from an active turn
   assert.equal(check.ready, true);
   assert.equal(check.safeToStop, true);
   assert.equal(check.versionMatch, false);
-  const original = globalThis.fetch;
+  let hosts = [{ session_id: 's' }];
+  let healthy = true;
   t.mock.method(globalThis, 'fetch', async url => {
-    if (url.endsWith('/admin/accounts')) return Response.json({ accounts: [] });
-    if (url.endsWith('/pi/v1/hosts')) return Response.json([{ session_id: 's' }]);
+    if (url.endsWith('/admin/accounts')) return healthy ? Response.json({ accounts: [] }) : new Response(null,{status:503});
+    if (url.endsWith('/pi/v1/hosts')) return Response.json(hosts);
     if (url.endsWith('/admin/status')) return Response.json({ browser_running: true });
     throw new Error('unknown');
   });
@@ -53,7 +54,15 @@ test('upgrade preflight distinguishes an idle stopped bridge from an active turn
   assert.deepEqual(check.reasons, ['active_turns']);
   assert.equal(check.ready, false);
   assert.equal(check.safeToStop, false);
-  void original;
+  hosts = {};
+  assert.deepEqual((await bridgeUpgradeCheck(cfg)).reasons, ['hosts_unavailable']);
+  healthy = false;
+  assert.deepEqual((await bridgeUpgradeCheck(cfg)).reasons, ['bridge_unhealthy']);
+  rmSync(join(home, 'bridge.pid'));
+  healthy = true;
+  assert.deepEqual((await bridgeUpgradeCheck(cfg)).reasons, ['unmanaged_listener']);
+  writeFileSync(join(backendDir, 'data', 'accounts.json'), '{');
+  assert.ok((await bridgeUpgradeCheck(cfg)).reasons.includes('account_file_invalid'));
 });
 
 test('DPAPI protects and unprotects the bridge key without storing plaintext', () => {
@@ -71,6 +80,7 @@ test('loadConfig reads legacy plaintext, DPAPI records and environment overrides
   const home = mkdtempSync(join(tmpdir(), 'muse-config-'));
   try {
     const env = { ...process.env, MUSE_CONNECT_HOME: home };
+    for (const key of ['MUSE_CONNECT_CONFIG', 'MUSE_CONNECT_BRIDGE_KEY', 'MUSE_CONNECT_BRIDGE_URL']) delete env[key];
     writeFileSync(join(home, 'provider.json'), JSON.stringify({ baseUrl: 'http://127.0.0.1:18620', apiKey: 'legacy-key', backendDir: 'B' }));
     assert.equal(loadConfig(env).apiKey, 'legacy-key');
     assert.equal(loadConfig(env).protected, false);

@@ -9,6 +9,7 @@ const result = JSON.parse(execSync('npm pack --ignore-scripts --dry-run --json',
 const pkg = Array.isArray(result) ? result[0] : result['dsh-muse-connect'];
 const files = new Set(pkg.files.map(f=>f.path));
 for (const name of ['index.js','run.mjs','setup.js','client.js','cordis.patch.yml','scripts/login.mjs',
+  'src/upgrade.js','src/bridge.js','src/installer.js','src/dpapi.js',
   'vendor/bridge/NOTICE.md','vendor/bridge/PI-MUSE-LICENSE.txt',
   ...['account_vault.py', 'diagnostics.py','app.py','engine.py','pi_host.py','pi_native.py','pi_media.py','config.py','store.py',
     'cdp.py','proxy.py','thumbnails.py','generation_timing.py','version.json','admin.html','requirements.txt','requirements.in','LICENSE'].map(f=>'vendor/bridge/muse2api/'+f)]) {

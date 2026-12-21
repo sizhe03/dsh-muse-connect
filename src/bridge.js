@@ -32,6 +32,7 @@ export function bridgeEnv(cfg, env = process.env) {
   return {
     MUSE2API_KEY: cfg.apiKey,
     MUSE_CONNECT_MANAGED: '1',
+    MUSE_CONNECT_UPGRADE_PROBE: cfg.upgradeProbe ? '1' : '0',
     MUSE2API_HOST: url.hostname.replace(/^\[|\]$/g, ''),
     MUSE2API_PORT: url.port || '80',
     MUSE2API_CDP_PORT: String(cfg.cdpPort),
@@ -98,7 +99,10 @@ export function bridgeMetadata(cfg) {
   const bridge = cfg.backendDir ? readJson(join(cfg.backendDir, 'version.json')) : null;
   const accountFile = cfg.backendDir ? join(cfg.backendDir, 'data', 'accounts.json') : '';
   const accountRecord = accountFile ? readJson(accountFile) : null;
-  const accountFileFormat = Array.isArray(accountRecord) ? 'legacy' : accountRecord?.schema === 'dsh-muse-connect/accounts/dpapi-user/v1' ? 'dpapi' : accountRecord ? 'invalid' : null;
+  const accountFileFormat = Array.isArray(accountRecord) ? 'legacy'
+    : accountRecord?.schema === 'dsh-muse-connect/accounts/dpapi-user/v1' &&
+      typeof accountRecord.protected === 'string' && accountRecord.protected.length ? 'dpapi'
+    : existsSync(accountFile) ? 'invalid' : null;
   return {
     installedVersion: typeof manifest?.version === 'string' ? manifest.version : null,
     bridgeVersion: typeof bridge?.version === 'string' ? bridge.version : null,
@@ -110,7 +114,7 @@ export function bridgeMetadata(cfg) {
 
 export function bridgeHealth(cfg, timeoutMs = 2500) {
   return fetch(`${cfg.baseUrl}/admin/accounts`, {
-    headers: { authorization: `Bearer ${cfg.apiKey}` }, signal: AbortSignal.timeout(timeoutMs),
+    headers: { connection: 'close', authorization: `Bearer ${cfg.apiKey}` }, signal: AbortSignal.timeout(timeoutMs),
   }).then(async res => ({ ok: res.ok, status: res.status, body: res.ok ? await res.json().catch(() => null) : null }))
     .catch(error => ({ ok: false, status: 0, error: String(error?.message || error), body: null }));
 }
@@ -145,7 +149,7 @@ export function rotateBridgeLog(file) {
   if (existsSync(file) && statSync(file).size >= 8 * 1024 * 1024) renameSync(file, file + '.1');
 }
 
-export async function startBridge(cfg, { waitMs = 25000 } = {}) {
+export async function startBridge(cfg, { waitMs = 25000, onSpawn } = {}) {
   const home = cfg.home;
   mkdirSync(home, { recursive: true });
   const env = bridgeEnv(cfg);
@@ -171,6 +175,7 @@ export async function startBridge(cfg, { waitMs = 25000 } = {}) {
   } finally { closeSync(fd); }
   if (!child.pid) throw new Error('bridge process did not start');
   child.unref();
+  onSpawn?.(child.pid);
   writeFileSync(pidFile, `${child.pid}\n`, { mode: 0o600 });
   const deadline = Date.now() + waitMs;
   let health = { ok: false };
@@ -183,8 +188,9 @@ export async function startBridge(cfg, { waitMs = 25000 } = {}) {
   throw new Error(`bridge did not become healthy within ${waitMs} ms; log tail:\n${tailFile(logFile)}`);
 }
 
-export function stopBridge(cfg) {
+export function stopBridge(cfg, { expectedPid } = {}) {
   const pid = readPid(cfg.home);
+  if (expectedPid && pid !== expectedPid) throw new Error('桥进程已更换，拒绝停止');
   const pidFile = join(cfg.home, 'bridge.pid');
   if (!pid) return { stopped: false, reason: 'no pid file' };
   if (!pidAlive(pid)) { rmSync(pidFile, { force: true }); return { stopped: false, reason: 'process already gone', pid }; }
@@ -222,18 +228,26 @@ export async function bridgeUpgradeCheck(cfg, targetVersion) {
   const reasons = [];
   let hosts = [];
   let browserRunning = null;
-  if (status.running && !status.healthy) reasons.push('bridge_unhealthy');
+  if (!cfg.backendDir || !existsSync(join(cfg.backendDir, 'app.py'))) reasons.push('backend_missing');
+  if (status.pid && !status.healthy) reasons.push('bridge_unhealthy');
+  else if (!status.pid && (status.healthy || status.httpStatus)) reasons.push('unmanaged_listener');
   else if (status.running) {
+    if (status.accounts === null) reasons.push('accounts_unavailable');
+    if (status.accounts > 0 && !status.accountFile) reasons.push('account_file_missing');
     try {
       const res = await fetch(`${cfg.baseUrl}/pi/v1/hosts`, {
-        headers: { authorization: `Bearer ${cfg.apiKey}` }, signal: AbortSignal.timeout(5000),
+        headers: { connection: 'close', authorization: `Bearer ${cfg.apiKey}` }, signal: AbortSignal.timeout(5000),
       });
       if (!res.ok) reasons.push('hosts_unavailable');
-      else hosts = await res.json();
+      else {
+        const body = await res.json();
+        if (!Array.isArray(body)) reasons.push('hosts_unavailable');
+        else hosts = body;
+      }
     } catch { reasons.push('hosts_unavailable'); }
     try {
       const res = await fetch(`${cfg.baseUrl}/admin/status`, {
-        headers: { authorization: `Bearer ${cfg.apiKey}` }, signal: AbortSignal.timeout(5000),
+        headers: { connection: 'close', authorization: `Bearer ${cfg.apiKey}` }, signal: AbortSignal.timeout(5000),
       });
       if (res.ok) browserRunning = (await res.json()).browser_running === true;
     } catch {}
@@ -242,10 +256,11 @@ export async function bridgeUpgradeCheck(cfg, targetVersion) {
   if (status.accountFile && status.accountFileFormat === 'invalid') reasons.push('account_file_invalid');
   return {
     targetVersion, currentVersion: status.installedVersion, bridgeVersion: status.bridgeVersion,
-    healthy: status.healthy, running: status.running, browserRunning, activeTurns: hosts.length,
+    healthy: status.healthy, running: status.running, pid: status.pid, accounts: status.accounts,
+    browserRunning, activeTurns: hosts.length,
     versionMatch: !targetVersion || !status.installedVersion || status.installedVersion === targetVersion,
     accountFileProtected: status.accountFileProtected, accountFileFormat: status.accountFileFormat,
-    migrationRequired: status.accountFileFormat === 'legacy', safeToStop: !status.running || hosts.length === 0,
+    migrationRequired: status.accountFileFormat === 'legacy', safeToStop: reasons.length === 0,
     ready: reasons.length === 0, reasons,
   };
 }

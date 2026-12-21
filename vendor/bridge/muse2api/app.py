@@ -3650,7 +3650,9 @@ async def _startup():
         CFG.api_key = new_key
         _persist_env("MUSE2API_KEY", new_key)
         log.info("Initial bridge key generated")
-    asyncio.create_task(_keepalive_loop())
+    # Temporary upgrade probes only verify local data and routes.
+    if not (_managed and os.environ.get("MUSE_CONNECT_UPGRADE_PROBE") == "1"):
+        asyncio.create_task(_keepalive_loop())
 
 
 @app.on_event("shutdown")
