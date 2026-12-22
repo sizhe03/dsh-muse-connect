@@ -106,5 +106,9 @@ export function fitToolBudget(commandName, call, entries, gatewayTimeoutMs) {
 }
 
 export function toolCatalogForPrompt(tools = []) {
-  return tools.filter(t => t && t.name).map(t => `- ${t.name}: ${clamp(String(t.description || '').split('\n')[0], 180)}`).join('\n');
+  return tools.filter(t => t && t.name).map(t => {
+    const required = t.parameters?.required;
+    const fields = Array.isArray(required) && required.length ? ' (required: ' + required.join(', ') + ')' : '';
+    return `- ${encodeToolName(t.name)}: ${clamp(String(t.description || '').split('\n')[0], 180)}${fields}`;
+  }).join('\n');
 }

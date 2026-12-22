@@ -57,8 +57,10 @@ export function loadConfig(env = process.env) {
   }
   const apiKey = String(storedKey || '').trim();
   if (!apiKey) throw new Error('dsh-muse-connect: bridge API key is not configured. Run `dsh-muse-connect init` first.');
+  const toolTransport = env.MUSE_CONNECT_TOOL_TRANSPORT || stored.toolTransport || 'native';
+  if (!['native','structured'].includes(toolTransport)) throw new Error('Invalid toolTransport');
   return Object.freeze({
-    home, file, baseUrl, apiKey,
+    home, file, baseUrl, apiKey, toolTransport,
     provider: stored.provider || 'muse',
     displayName: stored.displayName || 'Muse（个人版）',
     nodeId: stored.nodeId || 'dsh-muse-connect',

@@ -98,6 +98,18 @@ TAP_JS = r"""(function(){
 
 DRAIN_JS = "(function(){var t=window.__piTap||[];window.__piTap=[];return JSON.stringify(t);})()"
 
+# Retain one batch until Python acknowledges it on the next poll. If CDP
+# times out after evaluating JS, the device request is still available.
+POLL_JS = """(ack=>{
+  const batch = window.__piBatch;
+  if (batch && batch.id !== ack) return JSON.stringify(batch);
+  window.__piBatch = null;
+  if (!window.__piTap?.length) return null;
+  window.__piBatch = {id: crypto.randomUUID(), frames: window.__piTap};
+  window.__piTap = [];
+  return JSON.stringify(window.__piBatch);
+})"""
+
 import os
 
 
@@ -116,7 +128,7 @@ def _envf(name: str, default: float) -> float:
 #   heartbeat:  interval of SSE ": keep-alive" comments while nothing else is sent
 def timeouts(body: dict, node: bool) -> dict:
     return {
-        "connect": float(body.get("connect_timeout") or _envf("PI_NATIVE_CONNECT_TIMEOUT", 20)),
+        "connect": float(body.get("connect_timeout") or _envf("PI_NATIVE_CONNECT_TIMEOUT", 40 if node else 20)),
         "first_byte": float(body.get("first_token_timeout") or body.get("first_byte_timeout")
                             or _envf("PI_NATIVE_FIRST_BYTE_TIMEOUT" if node else "PI_NATIVE_FIRST_BYTE_TIMEOUT_CHAT",
                                      900 if node else 60)),
@@ -179,6 +191,8 @@ def link_reason(exc):
     message = str(exc).lower()
     if "no active stream" in message:
         return "stream_unavailable"
+    if "node" in message and "this connection" in message:
+        return "connection_changed"
     if isinstance(exc, TimeoutError) or "timeout" in message or "timed out" in message:
         return "timeout"
     return "gateway_error"
@@ -190,9 +204,25 @@ class NodeLink:
         self.node = node
         self.due = 0.0
         self.failures = 0
+        self.bound = False
+
+    def _register(self, page, timeout):
+        reply = gw_call(page, "node.register", self.node, timeout=timeout)
+        if not isinstance(reply, dict) or (reply.get("node_id", self.node["node_id"]) != self.node["node_id"]
+                or reply.get("ok") is False or reply.get("status") in ("rejected", "denied", "error")):
+            raise RuntimeError("gateway did not register this device")
+        self.bound = True
+
+    def _heartbeat(self, page, timeout):
+        beat = gw_call(page, "node.heartbeat", {"node_id": self.node["node_id"]}, timeout=timeout)
+        if not isinstance(beat, dict) or beat.get("ok") is not True:
+            raise RuntimeError("heartbeat rejected")
 
     def open(self, page, host, budget):
         end = time.monotonic() + budget
+        # On cold pages the gateway may replace its initial stream ~15s after
+        # registration. Probe through initialization without sending the task.
+        warm_until = None
         reason = "timeout"
         while not host.stop_stream.is_set():
             left = end - time.monotonic()
@@ -200,12 +230,26 @@ class NodeLink:
                 host.emit({"type": "node", "registered": False, "error": reason})
                 raise RuntimeError(f"Muse device registration failed ({reason}); prompt not sent")
             try:
-                gw_call(page, "node.register", self.node, timeout=min(left, 10))
+                self._register(page, min(left, 10))
+                if warm_until is None:
+                    warm_until = time.monotonic() + min(16, budget / 2)
+                while True:
+                    if host.stop_stream.wait(min(4, max(0, end - time.monotonic()))):
+                        return False
+                    left = end - time.monotonic()
+                    if left <= 0:
+                        raise TimeoutError()
+                    self._heartbeat(page, min(4, left))
+                    if time.monotonic() >= warm_until:
+                        break
             except Exception as exc:
+                self.bound = False
                 reason = link_reason(exc)
                 host.stop_stream.wait(min(0.5, max(0, end - time.monotonic())))
                 continue
             self.due = time.monotonic() + 4
+            if host.stop_stream.is_set():
+                return False
             host.emit({"type": "node", "registered": True, "error": None})
             return True
         return False
@@ -215,16 +259,20 @@ class NodeLink:
             return
         phase = "register"
         try:
-            gw_call(page, "node.register", self.node, timeout=3)
+            if not self.bound:
+                self._register(page, 3)
             if host.stop_stream.is_set():
                 return
             phase = "heartbeat"
-            gw_call(page, "node.heartbeat", {"node_id": self.node["node_id"]}, timeout=3)
+            self._heartbeat(page, 3)
         except Exception as exc:
+            self.bound = False
+            if host.stop_stream.is_set():
+                return
             self.failures += 1
             reason = link_reason(exc)
             # One early probe for transient stream loss. Never loop or replay a tool.
-            delay = 1 if self.failures == 1 and reason == "stream_unavailable" else 4
+            delay = 1 if self.failures == 1 and reason in ("stream_unavailable", "connection_changed") else 4
             self.due = time.monotonic() + delay
             host.emit({"type": "warning", "message": f"node.{phase} failed: {reason}",
                        "phase": phase, "reason": reason, "failures": self.failures, "retry_s": delay})
@@ -576,7 +624,9 @@ def register(app, g):
                 "grace": _envf("PI_NATIVE_HOLD_GRACE", 10), "heartbeat": TO["heartbeat"],
                 "reaper_slack": _envf("PI_NATIVE_REAPER_SLACK", 60), "cancel_wait": _envf("PI_NATIVE_CANCEL_WAIT", 30),
                 "status_timeout": _envf("PI_NATIVE_STATUS_TIMEOUT", 10),
-                "start_deadline": _envf("PI_NATIVE_START_DEADLINE", 45)}
+                # Opening includes the account lease, browser login readiness,
+                # gateway connection and registration. Keep the turn cap intact.
+                "start_deadline": min(TO["turn"], _envf("PI_NATIVE_START_DEADLINE", TO["connect"] + 120))}
 
     class RealOps:
         """Page operations for a ThreadHost, backed by muse2api's engine (runs on the host thread)."""
@@ -589,22 +639,31 @@ def register(app, g):
                           "bytes": 0, "last_invoke": None, "last_result": None}
             self.t_turn = time.time()
             self.usage = {}
+            self.batch_ack = None
             self.page_lock = threading.RLock()
 
         def open(self, host):
             acc_id = self.acc["id"]; cookies = self.acc["cookies"]; exp = self.acc.get("cookies_exp")
-            if POOL.acquire(account_id=acc_id, timeout=self.TO["turn"], tag="turn",
+            if POOL.acquire(account_id=acc_id, timeout=host.cfg["start_deadline"], tag="turn",
                             cancel_event=host.stop_stream) is None:
                 return
-            self.pool_held = True
-            self.acc_id = acc_id
-            deadline = time.monotonic() + self.TO["turn"]
+            with host._close_lock:
+                if host.closed.is_set():
+                    POOL.release(acc_id)
+                    return
+                self.pool_held = True
+                self.acc_id = acc_id
+            deadline = host.started + host.cfg["start_deadline"]
             while not host.stop_stream.is_set():
                 left = deadline - time.monotonic()
                 if left <= 0:
                     raise TimeoutError("connect_timeout: no free browser slot")
                 if GEN_LOCK.acquire(timeout=min(0.25, left)):
-                    self.gen_held = True
+                    with host._close_lock:
+                        if host.closed.is_set():
+                            GEN_LOCK.release()
+                            return
+                        self.gen_held = True
                     break
             if host.stop_stream.is_set():
                 return
@@ -615,6 +674,7 @@ def register(app, g):
             if host.stop_stream.is_set():
                 return
             engine.start()
+            engine._ensure_local().device_listener = TAP_JS if self.node else None
             page = engine.ensure_page(cookies, exp, account_id=acc_id)
             self.page = page; self.ctx_id = engine.current_context_id
             if host.stop_stream.is_set():
@@ -629,8 +689,9 @@ def register(app, g):
             page.js(TAP_JS)
             if self.node:
                 self.link = NodeLink(self.node)
-                if not self.link.open(page, host, self.TO["connect"]):
+                if not self.link.open(self.page, host, self.TO["connect"]):
                     return
+            page.js(DRAIN_JS, timeout=3)  # Ignore account snapshots received before dispatch.
             return acc_id
 
         def _model(self, host):
@@ -669,42 +730,67 @@ def register(app, g):
             else:
                 inner["error"] = {"code": res.get("code") or "tool_error", "message": str(res.get("error") or "failed")}
             self.state["last_result"] = {"request_id": res.get("request_id"), "ok": ok, "result": summarize(payload if ok else res.get("error"))}
+            if not ok:
+                self.usage["tool_errors"] = self.usage.get("tool_errors", 0) + 1
             self.state["last_ev"] = time.time()
             try:
                 r = gw_call(self.page, "nodes.invoke_result", {"request_id": res["request_id"], "node_id": self.node["node_id"], "result": inner}, timeout=20)
+                if isinstance(r, dict) and r.get("resolved") is True and r.get("submission_status") in (None, "completed"):
+                    self.usage["tool_acks"] = self.usage.get("tool_acks", 0) + 1
                 host.emit({"type": "invoke_ack", "request_id": res["request_id"], "response": r})
             except Exception as e:  # noqa: BLE001
                 host.emit({"type": "warning", "message": f"nodes.invoke_result failed: {e}"})
 
         def _drain(self, host):
             st, node, body = self.state, self.node, self.body
+            page, ack = self.page, self.batch_ack
             try:
-                self.page.js(TAP_JS)
-                frames = json.loads(self.page.js(DRAIN_JS) or "[]")
+                page.js(TAP_JS, timeout=3)
+                raw = page.js(POLL_JS + "(" + json.dumps(ack) + ")", timeout=3)
+                if not raw:
+                    return
+                batch = json.loads(raw)
+                frames = batch["frames"]
+                if not isinstance(frames, list) or not isinstance(batch["id"], str):
+                    return
             except Exception:
                 return
             for fr in frames:
-                for line in fr.splitlines():
+                if not isinstance(fr, str):
+                    continue
+                for line in fr.split("\n"):
                     try:
                         ev = json.loads(line)
                     except Exception:
                         continue
                     if isinstance(ev, dict) and ev.get("method") == "node.invoke.request":
                         pr = ev.get("params") or {}
-                        if node and pr.get("node_id") == node.get("node_id"):
-                            if not host.note_invoke(pr.get("request_id") or ev.get("id")):
+                        if node and isinstance(pr, dict) and pr.get("node_id") == node.get("node_id"):
+                            rid = pr.get("request_id") or ev.get("id")
+                            if not isinstance(rid, str) or not rid:
+                                continue
+                            if not host.note_invoke(rid):
                                 continue      # same call id already forwarded this turn (re-attach / replay)
-                            host.emit({"type": "invoke", "turn_id": host.tid, "request_id": pr.get("request_id") or ev.get("id"),
+                            self.usage["tool_requests"] = self.usage.get("tool_requests", 0) + 1
+                            host.emit({"type": "invoke", "turn_id": host.tid, "request_id": rid,
                                        "command": pr.get("command"), "params": pr.get("params") or {}, "timeout_ms": pr.get("timeout_ms")})
                             st["last_ev"] = time.time(); st["events"] += 1
-                            st["last_invoke"] = {"request_id": pr.get("request_id") or ev.get("id"), "command": pr.get("command"),
+                            st["last_invoke"] = {"request_id": rid, "command": pr.get("command"),
                                                  "args": summarize(pr.get("params") or {}), "at": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
                         continue
                     if not isinstance(ev, dict) or ev.get("type") != "event":
                         continue
+                    if node and ev.get("event") == "node.connected" and self.link.bound:
+                        # Recheck the binding after a stream handover. Do not
+                        # re-register a healthy device or delay queued results.
+                        self.link.due = min(self.link.due, time.monotonic() + 1)
                     if body.get("debug_events"):
                         host.emit({"type": "raw_event", "event": ev.get("event"), "payload": ev.get("payload")})
-                    for rec in normalize(ev):
+                    try:
+                        records = list(normalize(ev))
+                    except (AttributeError, KeyError, TypeError, ValueError):
+                        continue  # A malformed activity must not block a later device call.
+                    for rec in records:
                         ts = _ts(rec.get("created_at") or rec.get("timestamp"))
                         if rec["type"] in ("tool", "activity") and ts is not None and ts < self.t_turn - 5:
                             continue
@@ -715,6 +801,7 @@ def register(app, g):
                             st["goal_seen"] = True; st["goal_done"] = rec["finished"]
                         st["last_ev"] = time.time(); st["events"] += 1
                         host.emit(rec)
+            self.batch_ack = batch["id"]
 
         def stream(self, host, prompt):
             self.t_turn = time.time()
@@ -725,6 +812,8 @@ def register(app, g):
                 return
             refs = self.body.pop("images", None)
             self.usage = {"at": int(self.t_turn), "input_chars": len(prompt), "images": len(refs or [])}
+            if self.node:
+                self.usage.update(tool_requests=0, tool_acks=0, tool_errors=0)
             local = engine._ensure_local()
             local.first_token_timeout = self.TO["first_byte"]
             local.idle_timeout = self.TO["idle"]
@@ -827,6 +916,7 @@ def register(app, g):
                 except Exception:
                     pass
                 engine._ensure_local().activity_fn = None
+                engine._ensure_local().device_listener = None
             if getattr(self, "gen_held", False):
                 self.gen_held = False; GEN_LOCK.release()
 

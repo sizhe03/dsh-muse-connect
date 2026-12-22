@@ -1,4 +1,5 @@
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { planInstructions, parsePlan, preventReplay } from './structured.js';
 import { imageTarget, readImages } from './images.js';
 import { readCatalog } from './catalog.js';
 import { buildMusePrompt, textOf, userRequest } from './prompt.js';
@@ -77,12 +78,18 @@ export function createMuseAdapter(config, { resolveAttachments, debug = (...args
       if (timed.length) debug('tool_budgets', { configured: config.toolTimeoutMs, tools: timed.join(',') });
       const { commands, entries } = toolsToCommands(tools, { timeoutMs: config.toolTimeoutMs });
       const hasTools = Object.keys(commands).length > 0;
-      const nodeId = config.nodeId + '-' + randomUUID();
-      let prompt = buildMusePrompt(input, { nodeId, nodeDisplayName: config.nodeDisplayName, toolCatalog: hasTools ? toolCatalogForPrompt(tools) : '', maxHistoryChars: config.maxHistoryChars, maxSystemChars: config.maxSystemChars });
+      // Keep concurrent devices distinguishable even in selectors showing only
+      // display names. Never route to an older node with the same base name.
+      const suffix = randomBytes(6).toString('hex');
+      const nodeId = config.nodeId + '-' + suffix;
+      const nodeDisplayName = (config.nodeDisplayName || 'DSH Muse Connect') + ' ' + suffix;
+      const planId = hasTools && config.toolTransport === 'structured' ? randomUUID() : null;
+      const plan = planId ? planInstructions(planId, tools) : '';
+      let prompt = buildMusePrompt(input, { nodeId, nodeDisplayName, plan, toolCatalog: hasTools && !plan ? toolCatalogForPrompt(tools) : '', maxHistoryChars: config.maxHistoryChars, maxSystemChars: config.maxSystemChars });
       if (recoveryNote) prompt += `\n\n--- Recovery note ---\n${recoveryNote}`;
-      const node = hasTools ? { node_id: nodeId, display_name: config.nodeDisplayName, platform: 'windows', commands_v2: commands } : null;
+      const node = hasTools && !plan ? { node_id: nodeId, display_name: nodeDisplayName, platform: 'windows', commands_v2: commands } : null;
       const requested = input?.model && input.model !== 'muse' && input.model !== 'auto' ? input.model : null;
-      return { turn: new MuseTurn(config, { prompt, images, node, model: requested, debug }), entries, recoveries: 0 };
+      return { turn: new MuseTurn(config, { prompt, images, node, model: requested, debug }), entries, planId, recoveries: 0 };
     };
     if (!state) {
       state = makeState(opts);
@@ -121,10 +128,11 @@ export function createMuseAdapter(config, { resolveAttachments, debug = (...args
       while (true) {
         const ev = await state.turn.next(opts?.signal);
         if (ev.type === 'text') {
-          yield* append(ev.delta);
+          if (!state.planId) yield* append(ev.delta);
           continue;
         }
         if (ev.type === 'invoke') {
+          if (state.planId) throw new Error('Unexpected device call in structured mode');
           let call;
           try { call = decodeToolArguments(ev.command, ev.params, state.entries); }
           catch (error) {
@@ -148,7 +156,7 @@ export function createMuseAdapter(config, { resolveAttachments, debug = (...args
           const info = await state.turn.failureInfo();
           opts.signal?.throwIfAborted();
           // Text already yielded to DSH cannot be retracted when starting from scratch.
-          const canRecover = !state.turn.streamText && turns.get(key) === state && info.code === 'MUSE_IDLE_TIMEOUT' && info.phase === 'idle'
+          const canRecover = !state.planId && !state.turn.streamText && turns.get(key) === state && info.code === 'MUSE_IDLE_TIMEOUT' && info.phase === 'idle'
             && info.nodeWarnings > 0 && info.confirmed
             && info.pending === 0 && info.receipts === 0 && info.toolCalls === 0
             && !state.turn.hasImages && state.recoveries < 1;
@@ -173,9 +181,37 @@ export function createMuseAdapter(config, { resolveAttachments, debug = (...args
             forget();
             throw state.turn.error || new Error('Muse bridge closed before the turn completed');
           }
-          forget();
           if (state.turn.status !== 'completed') throw state.turn.error || new Error(`Muse turn ended with ${state.turn.status || 'unknown'}`);
+          if (state.planId) {
+            opts.signal?.throwIfAborted();
+            if (state.turn.historyFrames !== 1) throw new Error('Muse 工具计划缺少唯一的最终回执，已停止。');
+            const plan = parsePlan(state.turn.historyText, state.planId, state.entries);
+            if (plan.text) {
+              yield* append(plan.text);
+              yield* closeText();
+              opts.signal?.throwIfAborted();
+              debug('structured_answer', { chars: plan.text.length });
+              forget();
+              yield { type: 'finish', reason: { kind: 'stop' } };
+              return;
+            }
+            preventReplay(plan, messages);
+            const id = 'dsh-' + randomUUID();
+            debug('structured_call', { id, name: plan.name });
+            yield { type: 'block-start', index: idx, blockType: 'tool-call' };
+            opts.signal?.throwIfAborted();
+            yield { type: 'tool-call-delta', index: idx, id, name: plan.name, argumentsDelta: plan.arguments };
+            opts.signal?.throwIfAborted();
+            yield { type: 'block-end', index: idx, block: { type: 'tool-call', id, ...plan } };
+            forget();
+            yield { type: 'finish', reason: { kind: 'tool-calls' } };
+            return;
+          }
+          forget();
           const full = state.turn.finalText;
+          if (state.turn.node && !state.turn.seenCalls.size && /^node_invoke_timeout:\s*Invoke timed out after \d+ms\s*$/mi.test(state.turn.historyText)) {
+            throw new Error('Muse 设备调用超时，本轮未收到 DSH 工具请求。请检查现有结果，确认后再重试。');
+          }
           if (!full) throw new Error('Muse returned no final text');
           yield* append(full.slice(state.turn.streamText.length));
           yield* closeText();

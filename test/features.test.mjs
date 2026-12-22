@@ -57,7 +57,13 @@ test('byte-split UTF-8, LF/CR/CRLF, snapshot overlap and an unterminated final f
 });
 test('turn counters are bounded and never expose payloads or invent charges',()=>{
   const turns=Array.from({length:23},(_,at)=>({at,input_chars:10,output_bytes:5,status:'completed',prompt:'secret',credits_used:at===22?0:null}));
+  Object.assign(turns.at(-1), {tool_requests:2,tool_acks:1,tool_errors:0,tool_params:'secret'});
+  Object.assign(turns.at(-2), {tool_requests:-1,tool_acks:1.1,tool_errors:'secret'});
   const a=safeAccount({recent_turns:turns,quota:{weekly_used_pct:20,weekly_delta:3}});
+  for (const [key,count] of Object.entries({tool_requests:2,tool_acks:1,tool_errors:0})) {
+    assert.equal(a.recentTurns[0][key],count);
+    assert.equal(a.recentTurns[1][key],undefined);
+  }
   assert.equal(a.recentTurns.length,20);
   assert.equal(a.recentTurns[0].credits_used,0);
   assert.equal(a.recentTurns[1].credits_used,undefined);
@@ -89,4 +95,23 @@ test('DSH reminders cannot replace user requests or reattach an older image', as
     {...user('injected'),source:{kind:'runtime-context'}}]);
   assert.equal(requests[0].images,undefined);
   assert.ok(requests[0].prompt.endsWith('--- Current user request ---\nnew'));
+});
+
+test('parallel turns advertise exactly their own device and command fields', async t => {
+  const a = createMuseAdapter(cfg);
+  const requests = [];
+  t.mock.method(globalThis, 'fetch', async (url, req) => {
+    requests.push(JSON.parse(req.body));
+    return new Response(frame('text', {delta: 'ok'}) + done);
+  });
+  const tools = [{name: 'read', parameters: {type: 'object', properties: {file_path: {type: 'string'}}, required: ['file_path']}}];
+  await Promise.all(['left','right'].map(sessionId => collect(a,[user('test')],{tools,sessionId})));
+  for (const {node,prompt} of requests) {
+    assert.ok(prompt.includes(node.display_name));
+    assert.ok(prompt.includes('node_id ' + node.node_id));
+    assert.match(prompt, /required: file_path/);
+    assert.ok(node.node_id.endsWith(node.display_name.split(' ').at(-1)));
+  }
+  assert.notEqual(requests[0].node.node_id,requests[1].node.node_id);
+  assert.notEqual(requests[0].node.display_name,requests[1].node.display_name);
 });

@@ -16,12 +16,15 @@
   - Alpha.11 在 `app.py` 中为账号租约记录操作类别和时长。检测及额度读取限时等待，等待时不占浏览器槽位。预热清理失败也会释放租约。
   - Alpha.11 在 `pi_native.py` 中按账号合并目录请求，仅缓存有效响应。工作线程在获取失败、超时或清理异常时显式报错。
   - `app.py` 末尾注册 `pi_native.register(app, globals())`。
+  - `cdp.py`：`3FA961A556117A818E57EB6481D342FA9515861134262A8EE2152B434C653F01`
   - `engine.py` 适配 `MuseTimeoutError`、`first_token_timeout`、`idle_timeout` 与 `activity_fn`，让设备调用事件为首字节等待续期。
-  - `pi_native.py` 在首次 `node.register` 成功后立即记录心跳窗口，避免 `pump()` 在同一连接上立刻重复注册（DSH Web 长连接下会触发 `node re-register` 警告并导致工具节点不可用）。
+  - 0.2.0 的 `pi_native.py` 在发送任务前跨启动阶段确认设备心跳。健康连接只发心跳，失效后重新注册。浏览器保留待读取的事件直到下一轮确认，桥按请求编号去重并记录工具计数。
+  - 0.2.0 调整托管桥冷启动、页面就绪检查和设备监听时机。CDP 请求共用锁和套接字等待预算。页面清理不再点击未知弹窗的按钮。
 - SHA-256：
-  - `app.py`：`282ED08F9518BC6A7FAAF244347BDE3D25D7FDB1B2CE85017967CEFF21D3FBE7`
+  - `app.py`：`C125752079EF4A09B8A864E5FE5FE364D918D1108C8A27CCA7E8B51AF7411C04`
   - `config.py`：`12E317881439923A6A010D2F0C06EF0CED18FAF7E2890A9030801F523942DF59`
-  - `engine.py`：`2ED4FDC1D9ACD148D167D2540CBD9A6FC8987870A348D572923E3D0FC30AEBCB`
+  - `cdp.py`：`3FA961A556117A818E57EB6481D342FA9515861134262A8EE2152B434C653F01`
+  - `engine.py`：`284F7C94A08910D660FBD42146228BC4D742F80E95263FC2AC6DFD378E5928B0`
 
 ## pi-muse pi-native 集成
 
@@ -30,8 +33,8 @@
 - 许可证：MIT，文本见 `PI-MUSE-LICENSE.txt`。
 - 复制文件：上游 `backend/pi_native.py`、`backend/pi_host.py`，位于 `muse2api/` 下供桥加载。
 - SHA-256：
-  - `pi_native.py`：`DD1CB09468D08F39AA2C78088CEF70579209E04312B755ED1FE77EA82B86E42A`
-  - `pi_host.py`：`B8028171BA36EA97CBC2C999727E165F5D83A9F567885FE3B57D33695C2E1A32`
+  - `pi_native.py`：`6505738C150FFCFA668D46723A452127B81A30EBB1BE93529082FCFA46980AFC`
+  - `pi_host.py`：`7482520428B8AD7055692EC239D105974CC274679252D165DFDF947B8A73FEBD`
 
   - 本地新增 pi_media.py，SHA-256 为 33230370010926EB6B1925D472FD52B0413BB144FF3C8B4ECDF6CA08DFFDF36B
 

@@ -22,23 +22,44 @@ class CDP:
         self._lock = threading.Lock()
 
     def send(self, method: str, params: dict | None = None, timeout: float | None = None):
-        with self._lock:
+        budget = self.timeout if timeout is None else timeout
+        deadline = time.monotonic() + budget
+        if not self._lock.acquire(timeout=max(0, budget)):
+            raise TimeoutError(f"CDP {method} 等待通道超时")
+        try:
+            previous = self.ws.gettimeout()
+        except Exception:
+            self._lock.release()
+            raise
+        try:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError(f"CDP {method} 超时")
+            self.ws.settimeout(remaining)
             self._id += 1
             mid = self._id
             self.ws.send(json.dumps({"id": mid, "method": method, "params": params or {}}))
-            deadline = time.time() + (timeout or self.timeout)
-            while time.time() < deadline:
+            while (remaining := deadline - time.monotonic()) > 0:
+                # recv() otherwise uses the connection's 180s timeout even for a
+                # 3s maintenance request, blocking the turn and its result queue.
+                self.ws.settimeout(remaining)
                 try:
                     msg = json.loads(self.ws.recv())
-                except websocket.WebSocketTimeoutException:
-                    continue
-                except Exception:  # noqa: BLE001
+                except websocket.WebSocketTimeoutException as exc:
+                    raise TimeoutError(f"CDP {method} 超时") from exc
+                except json.JSONDecodeError:
                     continue
                 if msg.get("id") == mid:
                     if "error" in msg:
                         raise CDPError(f"{method}: {msg['error']}")
                     return msg
             raise TimeoutError(f"CDP {method} 超时")
+        finally:
+            try:
+                if self.ws.connected:
+                    self.ws.settimeout(previous)
+            finally:
+                self._lock.release()
 
     def js(self, expr: str, await_promise: bool = False, timeout: float | None = None):
         r = self.send("Runtime.evaluate",

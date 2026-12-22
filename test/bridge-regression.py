@@ -251,6 +251,24 @@ cancel_route = next(r.endpoint for r in bridge.app.routes if r.path == "/pi/v1/t
 turn_route = next(r.endpoint for r in bridge.app.routes if r.path == "/pi/v1/turn")
 
 class BudgetTests(unittest.TestCase):
+    def test_maintenance_timeout_limits_socket_and_restores_it_after_failure(self):
+        from unittest.mock import Mock
+        import cdp
+        client = cdp.CDP.__new__(cdp.CDP)
+        client._lock, client._id, client.timeout = threading.Lock(), 0, 180
+        client.ws = Mock(connected=True)
+        client.ws.gettimeout.return_value = 180
+        client.ws.recv.side_effect = [cdp.websocket.WebSocketTimeoutException(), '{"id":1}', '{"id":2,"result":{}}']
+        with self.assertRaises(TimeoutError):
+            client.send("Runtime.evaluate",timeout=3)
+        calls = [item.args[0] for item in client.ws.settimeout.call_args_list]
+        self.assertTrue(all(0 < v <= 3 for v in calls[:-1]))
+        self.assertEqual(calls[-1], 180)
+        self.assertEqual(client.send("Runtime.evaluate",timeout=3)["id"],2)
+        with client._lock, self.assertRaises(TimeoutError):
+            client.send("Runtime.evaluate",timeout=.01)
+        self.assertEqual(client.ws.send.call_count,2)
+
     def test_request_overrides_short_bridge_default(self):
         with patch.dict(os.environ, {"PI_NATIVE_TURN_TIMEOUT": "300"}):
             for node in (True, False):
@@ -266,6 +284,19 @@ class CancelTests(unittest.TestCase):
         self.enterContext(patch.multiple(bridge.engine, start=lambda:None,
             ensure_page=lambda *a,**kw:object(), _close_page=lambda:None))
         self.enterContext(patch.object(pi,"wait_gateway",return_value=True))
+
+    def test_startup_survives_45s_then_reaps_before_prompt(self):
+        with patch.object(pi, "start_or_busy", return_value=("busy",{})) as start:
+            turn_route({"prompt":"fixture","node":{"node_id":"test"}})
+            factory = start.call_args.args[5]
+        _, host = self.reg.reserve(None,"owner","fixture","reap",factory,accounts=bridge.store.accounts)
+        self.reg.reap_once(host.started + 46)
+        self.assertFalse(host.closed.is_set())
+        self.reg.reap_once(host.started + host.cfg["start_deadline"] + 1)
+        self.assertTrue(host.closed.is_set())
+        self.assertTrue(host.stop_stream.is_set())
+        self.assertEqual(host.out.get_nowait()["code"],"device_setup_failed")
+        self.assertIsNone(self.reg.get_turn("reap"))
 
     def test_cancel_during_pool_wait_without_touching_other_lease(self):
         pool.acquire(account_id=self.aid,tag="page:models")
@@ -337,15 +368,56 @@ class LinkTests(unittest.TestCase):
         from unittest.mock import Mock
         self.host = Mock(stop_stream=threading.Event())
         self.link = pi.NodeLink({"node_id": "fixture"})
-        self.call = self.enterContext(patch.object(pi, "gw_call", return_value={}))
+        self.call = self.enterContext(patch.object(pi, "gw_call", return_value={"ok": True}))
         self.clock = self.enterContext(patch.object(pi.time, "monotonic", return_value=100.0))
+        def advance(seconds):
+            self.clock.return_value += seconds
+            return self.host.stop_stream.is_set()
+        self.wait = self.enterContext(patch.object(self.host.stop_stream, "wait", side_effect=advance))
 
     def test_initial_registration_starts_quiet_window(self):
         self.assertTrue(self.link.open(None, self.host, 7))
-        self.call.assert_called_once_with(None,"node.register",self.link.node,timeout=7)
+        self.assertEqual([c.args[1] for c in self.call.call_args_list], ["node.register", "node.heartbeat"])
+        self.wait.assert_called_once_with(4)
         self.clock.return_value += 3.99
         self.link.tick(None,self.host)
-        self.assertEqual(self.call.call_count,1)
+        self.assertEqual(self.call.call_count,2)
+
+    def test_startup_reconnect_must_be_confirmed_before_dispatch(self):
+        self.call.side_effect=[{},RuntimeError("stream closed"),{},{"ok":True},{"ok":True}]
+        self.assertTrue(self.link.open(None,self.host,18))
+        self.assertEqual([c.args[1] for c in self.call.call_args_list], ["node.register","node.heartbeat"]*2+["node.heartbeat"])
+        self.host.emit.assert_called_once_with({"type":"node","registered":True,"error":None})
+
+    def test_late_stream_replacement_blocks_dispatch_until_rebound(self):
+        self.call.side_effect = [{}, *[{"ok":True}]*3, RuntimeError("gateway connection changed"), {}, {"ok":True}]
+        self.assertTrue(self.link.open(None,self.host,40))
+        self.assertEqual(self.clock.return_value,120.5)
+        self.assertEqual([c.args[1] for c in self.call.call_args_list],
+                         ["node.register"] + ["node.heartbeat"]*4 + ["node.register","node.heartbeat"])
+        self.host.emit.assert_called_once_with({"type":"node","registered":True,"error":None})
+
+    def test_stop_during_startup_never_reports_ready(self):
+        self.wait.side_effect = lambda t: True
+        self.assertFalse(self.link.open(None,self.host,10))
+        self.host.emit.assert_not_called()
+
+    def test_healthy_link_only_beats_then_rebinds_after_rejected_heartbeat(self):
+        self.call.side_effect = [{"node_id":"fixture"}, {"ok":True}, {"ok":True}, {"ok":False}, {"node_id":"fixture"}, {"ok":True}]
+        self.assertTrue(self.link.open(None,self.host,7))
+        for _ in range(3):
+            self.clock.return_value += 4
+            self.link.tick(None,self.host)
+        self.assertEqual([c.args[1] for c in self.call.call_args_list],
+                         ["node.register","node.heartbeat","node.heartbeat","node.heartbeat","node.register","node.heartbeat"])
+        self.assertEqual([c.args[0]["type"] for c in self.host.emit.call_args_list],
+                         ["node","warning","node_recovered"])
+
+    def test_registration_cannot_bind_to_a_different_device(self):
+        self.call.return_value = {"node_id":"older-device", "status":"connected"}
+        with self.assertRaises(RuntimeError):
+            self.link._register(None, 1)
+        self.assertFalse(self.link.bound)
 
     def test_initial_deadline_aborts_before_prompt(self):
         def fail(*a,**k):
@@ -358,7 +430,7 @@ class LinkTests(unittest.TestCase):
 
     def test_transient_probe_then_normal_cadence_and_recovery(self):
         error=RuntimeError("private-fixture: noise connection has no active stream")
-        self.call.side_effect=[error,error,{},{}]
+        self.call.side_effect=[error,error,{},{"ok":True}]
         self.link.tick(None,self.host)
         self.assertEqual(self.link.due,101)
         self.clock.return_value=100.9
@@ -384,6 +456,18 @@ class LinkTests(unittest.TestCase):
         self.assertEqual((event["phase"],event["reason"],event["retry_s"]),("heartbeat","timeout",4))
         self.assertEqual(self.call.call_count,2)
 
+    def test_connection_change_gets_one_early_rebind_not_an_invocation_retry(self):
+        self.link.bound = True
+        self.call.side_effect = [RuntimeError("node not on this connection"), {}, {"ok":True}]
+        self.link.tick(None,self.host)
+        self.assertEqual(self.link.due,101)
+        self.assertEqual(self.host.emit.call_args.args[0]["reason"],"connection_changed")
+        self.clock.return_value += 1
+        self.link.tick(None,self.host)
+        self.assertEqual([c.args[1] for c in self.call.call_args_list],
+                         ["node.heartbeat","node.register","node.heartbeat"])
+        self.assertEqual(self.link.due,105)
+
     def test_cancel_between_register_and_heartbeat(self):
         self.call.side_effect=lambda *a,**k:self.host.stop_stream.set()
         self.link.tick(None,self.host)
@@ -391,6 +475,52 @@ class LinkTests(unittest.TestCase):
         self.assertEqual(self.call.call_count,1)
         self.assertFalse(self.link.open(None,self.host,10))
         self.host.emit.assert_not_called()
+
+    def test_poll_retries_unacknowledged_batch_and_then_advances(self):
+        import subprocess
+        script = """
+          const window = {__piTap: ['one']};
+          const assert = require('node:assert/strict');
+          const poll = """ + pi.POLL_JS + """;
+          const first = JSON.parse(poll(null));
+          window.__piTap.push('two');
+          assert.deepEqual(JSON.parse(poll(null)),first);
+          const second = JSON.parse(poll(first.id));
+          assert.deepEqual(second.frames,['two']);
+          assert.deepEqual(JSON.parse(poll(first.id)),second);
+          assert.equal(poll(second.id),null);
+        """
+        subprocess.run(["node", "-e", script], check=True, timeout=10)
+
+    def test_drain_recovers_lost_response_and_counts_only_this_device_once(self):
+        import json
+        from unittest.mock import Mock
+        turn = next(r.endpoint for r in bridge.app.routes if r.path == "/pi/v1/turn")
+        account = {"id":"fixture","cookies":{"dummy":"test"}}
+        with patch.object(bridge.store,"accounts",[account]),patch.object(pi,"start_or_busy",return_value=("busy",{})) as start:
+            turn({"node":self.link.node,"prompt":"fixture"})
+            ops = start.call_args.args[5](account).ops
+        def frame(node):
+            return json.dumps({"method":"node.invoke.request","params":{"node_id":node,"request_id":"once",
+                "command":"probe","params":{"arg":"a\u2028b"}}},ensure_ascii=False)
+        batch = json.dumps({"id":"first","frames":['{"type":"event","event":"activity.updated","payload":1}',
+            frame("other"),frame("fixture"),frame("fixture")]})
+        ops.page = Mock()
+        ops.page.js.side_effect = ["present",TimeoutError(), "present",batch, "present",None]
+        self.host.note_invoke.side_effect = [True,False]
+        for _ in range(3):
+            ops._drain(self.host)
+        calls = ops.page.js.call_args_list
+        self.assertEqual(calls[1],calls[3])
+        self.assertTrue(calls[5].args[0].endswith('("first")'))
+        self.assertEqual(self.host.emit.call_count,1)
+        self.assertEqual(self.host.emit.call_args.args[0]["params"]["arg"],"a\u2028b")
+        self.assertEqual(ops.usage["tool_requests"],1)
+        self.call.side_effect = [{"resolved":True},{"resolved":True,"submission_status":"stale_request"}]
+        ops._send_result(self.host,{"request_id":"once","ok":False,"error":"denied"})
+        ops._send_result(self.host,{"request_id":"late","ok":True})
+        self.assertIs(self.call.call_args.args[0],ops.page)
+        self.assertEqual(ops.usage,dict(tool_requests=1,tool_errors=1,tool_acks=1))
 
     def test_real_pump_prioritizes_queued_result_and_does_not_replay(self):
         from queue import Queue
@@ -401,16 +531,17 @@ class LinkTests(unittest.TestCase):
             turn({"node":self.link.node,"prompt":"fixture"})
             ops=start.call_args.args[5](account).ops
         ops.page=Mock()
-        ops.page.js.return_value="[]"
+        ops.page.js.return_value=None
         ops.link=self.link
         self.host.results=Queue()
         self.host.results.put({"request_id":"once","payload":"ok"})
-        self.call.side_effect=[{"resolved":True},RuntimeError("no active stream"),{},{}]
+        self.call.side_effect=[{"resolved":True},RuntimeError("no active stream"),{},{"ok":True}]
         ops.pump(self.host)
         self.clock.return_value+=1
         ops.pump(self.host)
         self.assertEqual([c.args[1] for c in self.call.call_args_list],
                          ["nodes.invoke_result","node.register","node.register","node.heartbeat"])
+        self.assertTrue(all(c.args[0] is ops.page for c in self.call.call_args_list))
         self.assertEqual([c.args[0]["type"] for c in self.host.emit.call_args_list],
                          ["invoke_ack","warning","node_recovered"])
 

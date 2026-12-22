@@ -101,6 +101,9 @@ function summarizeQuota(quota) {
 export function safeAccount(account) {
   const recent = Array.isArray(account?.recent_turns) ? account.recent_turns.slice(-20).filter(r => Number.isSafeInteger(r?.at)).map(r => {
     const safe = { status: ['completed', 'interrupted', 'cancelled', 'failed'].includes(r.status) ? r.status : 'unknown' };
+    for (const key of ['tool_requests', 'tool_acks', 'tool_errors']) {
+      if (Number.isSafeInteger(r[key]) && r[key] >= 0) safe[key] = r[key];
+    }
     for (const key of ['at', 'duration_ms', 'input_chars', 'output_bytes', 'images', 'input_tokens', 'output_tokens', 'total_tokens', 'credits_used']) {
       if (Number.isFinite(r[key]) && r[key] >= 0 && r[key] <= 1e12) safe[key] = r[key];
     }
@@ -141,6 +144,7 @@ export class SetupService {
     } else invalidateCatalog(cfg);
     return {
       version: this.version,
+      toolTransport: cfg.toolTransport === 'structured' ? 'structured' : 'native',
       bridge: { url: cfg.baseUrl, running: bridge.running, healthy: bridge.healthy, httpStatus: bridge.httpStatus, accounts: bridge.accounts },
       versions: {
         plugin: this.version, installed: bridge.installedVersion || null, bridge: bridge.bridgeVersion || null,

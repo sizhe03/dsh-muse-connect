@@ -145,6 +145,13 @@ class Registry:
         now = now or mono()
         for h in self.open_hosts():
             if h.state in (STARTING, CHECKING) and now > h.started + h.cfg.get("start_deadline", 45):
+                # A slow page may have become ready since open_hosts(). Claim
+                # the transition before cancelling or releasing its account.
+                if not h._cas((STARTING, CHECKING), CLOSING):
+                    continue
+                h.request_cancel(wait=False)
+                h.open_error = "device setup timed out before sending the prompt"
+                h.emit({"type": "error", "code": "device_setup_failed", "message": h.open_error, END: True})
                 h._log("host_reaped", reason="stuck opening/checking", age_s=round(now - h.started, 1), state=h.state)
                 h.force_close("reaped: start deadline exceeded")
                 continue

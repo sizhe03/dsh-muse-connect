@@ -41,6 +41,7 @@ export class MuseTurn {
     this.sessionId = null;
     this.streamText = '';
     this.historyText = '';
+    this.historyFrames = 0;
     this.pending = new Map();
     this.seenCalls = new Set();
     this.receipts = new Set();
@@ -207,7 +208,10 @@ export class MuseTurn {
             this.streamText += delta;
             this._push({ type: 'text', delta });
           }
-          else if (type === 'final_text') { this.historyText = String(data.text || ''); }
+          else if (type === 'final_text') {
+            this.historyFrames++;
+            this.historyText = typeof data.text === 'string' ? data.text : '';
+          }
           else if (type === 'invoke_ack') {
             this.debug('invoke_ack', { requestId: data.request_id, response: data.response ? { resolved: data.response.resolved === true, submission_status: data.response.submission_status } : null });
             const reply = data.response;

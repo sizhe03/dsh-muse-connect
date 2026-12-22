@@ -3325,10 +3325,13 @@ async def _keepalive_loop():
         await asyncio.to_thread(_check_update_sync, True)
     except Exception:
         pass
-    try:
-        await asyncio.to_thread(_warmup_browser_sync)
-    except Exception as e:  # noqa: BLE001
-        log.warning("【浏览器预热】异常: %s", e)
+    # A managed turn owns its page on another thread. Warming and immediately
+    # closing a page here only blocks model discovery and the first tool turn.
+    if not _managed:
+        try:
+            await asyncio.to_thread(_warmup_browser_sync)
+        except Exception as e:  # noqa: BLE001
+            log.warning("【浏览器预热】异常: %s", e)
     tick = 0
     while True:
         tick += 1
