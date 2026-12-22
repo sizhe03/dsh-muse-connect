@@ -362,6 +362,23 @@ class CancelTests(unittest.TestCase):
         self.assertTrue(answer["mismatch"])
         self.assertFalse(h.cancel_req.is_set())
 
+    def test_zero_grace_closes_immediately_and_releases_account(self):
+        from unittest.mock import Mock
+        ops = Mock()
+        ops.stream.return_value = iter(["ok"])
+        ops.status.return_value = "completed"
+        ops.reply.return_value = None
+        cfg = dict(cap=30, grace=0, watch=.01, cancel_wait=.03, status_timeout=1, reaper_slack=60)
+        kind, host = self.reg.reserve("grace-session", "owner", "fixture", "grace-turn",
+                                      lambda a: pi.ThreadHost(self.reg, ops, "owner", cfg, session_id="grace-session"),
+                                      accounts=bridge.store.accounts)
+        self.assertEqual(kind, "new")
+        host.start("fixture")
+        self.assertTrue(host.cleanup_done.wait(2))
+        self.assertEqual(host.state, "closed")
+        self.assertFalse(self.reg.open_hosts())
+        self.assertFalse(self.reg.accounts)
+
 
 class LinkTests(unittest.TestCase):
     def setUp(self):
