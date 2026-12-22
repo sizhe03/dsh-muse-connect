@@ -1,4 +1,6 @@
 import test from 'node:test';
+import childProcess from 'node:child_process';
+import { powershellHosts, systemTool } from '../src/windows.js';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -63,6 +65,41 @@ test('upgrade preflight distinguishes an idle stopped bridge from an active turn
   assert.deepEqual((await bridgeUpgradeCheck(cfg)).reasons, ['unmanaged_listener']);
   writeFileSync(join(backendDir, 'data', 'accounts.json'), '{');
   assert.ok((await bridgeUpgradeCheck(cfg)).reasons.includes('account_file_invalid'));
+});
+
+test('DPAPI uses only standard locations and falls back on timeout', {skip: process.platform !== 'win32'}, t => {
+  const env = { ...process.env, MUSE_CONNECT_NO_DPAPI: '0', MUSE_CONNECT_POWERSHELL: 'other.exe', PATH: '.' };
+  const hosts = powershellHosts();
+  assert.ok(hosts.length >= 2);
+  assert.equal(hosts.at(-1), systemTool('WindowsPowerShell', 'v1.0', 'powershell.exe'));
+  const calls = [];
+  const stdout = 'DSH_MUSE_DPAPI:YWJj';
+  t.mock.method(childProcess, 'spawnSync', (exe, args, options) => {
+    calls.push(exe);
+    assert.match(exe, /^[a-z]:\\/i);
+    assert.doesNotMatch(exe, /other\.exe/i);
+    assert.equal(args.includes('test-secret'), false);
+    assert.equal(options.input.trim(), Buffer.from('test-secret').toString('base64'));
+    if (exe === hosts.at(-1)) return {status: 0, stdout};
+    return {error: Object.assign(new Error('timeout'), {code:'ETIMEDOUT'})};
+  });
+  assert.deepEqual(protectSecret('test-secret', env), {schema:DPAPI_SCHEMA, protected:'YWJj'});
+  assert.deepEqual(calls, hosts);
+});
+
+test('DPAPI rejects failed helpers and non-canonical output without plaintext fallback', {skip: process.platform !== 'win32'}, t => {
+  const env = {...process.env, MUSE_CONNECT_NO_DPAPI:'0'};
+  for (const result of [
+    {status:1, stdout:'DSH_MUSE_DPAPI:YWJj'},
+    {status:0, stdout:'DSH_MUSE_DPAPI:YWJj!'},
+    {status:0, stdout:'DSH_MUSE_DPAPI:YWJj\nDSH_MUSE_DPAPI:YWJj'},
+    {status:0, stdout:''},
+  ]) {
+    const mock=t.mock.method(childProcess,'spawnSync',()=>result);
+    assert.throws(()=>protectSecret('test-secret',env),/DPAPI returned/);
+    assert.equal(mock.mock.callCount(),powershellHosts().length);
+    mock.mock.restore();
+  }
 });
 
 test('DPAPI protects and unprotects the bridge key without storing plaintext', () => {

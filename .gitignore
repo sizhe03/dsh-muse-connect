@@ -21,3 +21,6 @@ accounts.json*
 bridge.log.*
 login-profile/
 bridge-profiles/
+/交接文档-供其他AI审阅.md
+/审阅后修复交接-供其他AI审阅.md
+/审阅回复与修复交接-供Codex执行.md

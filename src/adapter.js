@@ -217,6 +217,7 @@ export function createMuseAdapter(config, { resolveAttachments, debug = (...args
           forget();
           const full = state.turn.finalText;
           if (state.turn.node && /^node_invoke_timeout:\s*Invoke timed out after \d+ms\s*$/mi.test(`${state.turn.historyText || ''}\n${state.turn.streamText || ''}`)) {
+            if (state.turn.seenCalls.size) throw new Error('Muse 后续设备调用超时。此前的工具可能已经执行，请核对 DSH 工具记录和实际结果，避免重复操作。');
             throw new Error('Muse 设备调用超时，本轮未收到 DSH 工具请求。请检查现有结果，确认后再重试。');
           }
           if (!full) throw new Error('Muse returned no final text');

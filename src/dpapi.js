@@ -1,27 +1,13 @@
 // Minimal Windows DPAPI protection for the local bridge key. Uses the built-in .NET
 // ProtectedData through an encoded PowerShell command; no temporary script or plaintext file.
-import { spawnSync } from 'node:child_process';
+import childProcess from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { powershellHosts } from './windows.js';
 
 export const DPAPI_SCHEMA = 'dsh-muse-connect/dpapi/v1';
 const PREFIX = 'DSH_MUSE_DPAPI:';
 const cache = new Map();
 
-function psCandidates(env) {
-  const candidates = [];
-  if (env.MUSE_CONNECT_POWERSHELL) candidates.push(env.MUSE_CONNECT_POWERSHELL);
-  const programFiles = env.ProgramW6432 || env.ProgramFiles || '';
-  const localAppData = env.LOCALAPPDATA || '';
-  if (programFiles) candidates.push(join(programFiles, 'PowerShell', '7', 'pwsh.exe'));
-  if (localAppData) candidates.push(join(localAppData, 'Programs', 'PowerShell', '7', 'pwsh.exe'));
-  candidates.push('pwsh.exe');
-  const root = env.SystemRoot || env.windir || 'C:\\Windows';
-  const direct = join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-  candidates.push(existsSync(direct) ? direct : 'powershell.exe');
-  return [...new Set(candidates)];
-}
 function childEnv(env) {
   const out = {};
   for (const k of ['SystemRoot', 'windir', 'SystemDrive', 'ComSpec', 'PATH', 'PATHEXT', 'TEMP', 'TMP', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'HOMEDRIVE', 'HOMEPATH', 'USERNAME', 'USERDOMAIN']) if (env[k] !== undefined) out[k] = env[k];
@@ -36,20 +22,21 @@ function run(op, buffer, env = process.env) {
   ].join('\r\n');
   const encoded = Buffer.from(ps, 'utf16le').toString('base64');
   let lastError;
-  for (const executable of psCandidates(env)) {
-    const res = spawnSync(executable, ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded], { encoding: 'utf8', input: buffer.toString('base64') + '\n', env: childEnv(env), windowsHide: true, timeout: 20000, maxBuffer: 1 << 20 });
+  for (const executable of powershellHosts()) {
+    const res = childProcess.spawnSync(executable, ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded], { encoding: 'utf8', input: buffer.toString('base64') + '\n', env: childEnv(env), windowsHide: true, timeout: 20000, maxBuffer: 1 << 20 });
     if (res.error) {
-      lastError = res.error;
+      if (!lastError || res.error.code !== 'ENOENT') lastError = res.error;
       continue;
     }
-    const line = String(res.stdout || '').split(/\r?\n/).map(s => s.trim()).find(s => s.startsWith(PREFIX));
-    if (!line) {
+    const line = String(res.stdout || '').trim();
+    if (res.status !== 0 || !line.startsWith(PREFIX)) {
       lastError = new Error('DPAPI returned no usable output');
       continue;
     }
-    const out = Buffer.from(line.slice(PREFIX.length), 'base64');
-    if (!out.length) {
-      lastError = new Error('DPAPI returned empty output');
+    const payload = line.slice(PREFIX.length);
+    const out = Buffer.from(payload, 'base64');
+    if (!out.length || out.toString('base64') !== payload) {
+      lastError = new Error('DPAPI returned invalid output');
       continue;
     }
     return out;

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.2
+
+- Windows 桥密钥的 DPAPI 操作只使用标准位置的 PowerShell 7 和系统自带的 Windows PowerShell。取消按名称和自定义环境变量查找程序。校验退出码和输出格式，所有候选失败时终止操作。桥停止命令也使用系统绝对路径。
+- 原生设备模式区分首次工具请求超时与后续调用超时。已有工具记录时提醒检查实际结果，避免重复操作。
+- 离线验收覆盖默认结构化模式和原生模式。新增回归测试，检查中途断开后的会话复用、旧账号加密迁移和新桥停止失败后的恢复记录。
+- 0.2.0 和 0.2.1 的 Python 桥与本版相同，可保留原桥并更新插件。
+
 ## 0.2.1
 
 - Prefer PowerShell 7 for Windows DPAPI operations and fall back to Windows PowerShell when unavailable. Retry alternate executables after startup or output failures so account protection does not depend on one intermittently stalled host process.

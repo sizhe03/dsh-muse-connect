@@ -4,6 +4,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { fstatSync, readSync, renameSync, statSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync, chmodSync } from 'node:fs';
 import { redact } from './redact.js';
 import { venvPython } from './installer.js';
+import { systemTool } from './windows.js';
 import { join } from 'node:path';
 
 const ENV_KEYS = [
@@ -196,12 +197,12 @@ export function stopBridge(cfg, { expectedPid } = {}) {
   if (!pidAlive(pid)) { rmSync(pidFile, { force: true }); return { stopped: false, reason: 'process already gone', pid }; }
   if (process.platform === 'win32') {
     // Only terminate the process tree we created: verify its command line before taskkill.
-    const ps = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `(Get-CimInstance Win32_Process -Filter "ProcessId=${pid}").CommandLine`], { encoding: 'utf8', windowsHide: true, timeout: 15000 });
-    const cmd = String(ps.stdout || '');
+    const ps = spawnSync(systemTool('WindowsPowerShell', 'v1.0', 'powershell.exe'), ['-NoProfile', '-NonInteractive', '-Command', `(Get-CimInstance Win32_Process -Filter "ProcessId=${pid}").CommandLine`], { encoding: 'utf8', windowsHide: true, timeout: 15000 });
+    const cmd = ps.status === 0 && !ps.error ? String(ps.stdout || '') : '';
     if (!/uvicorn/i.test(cmd) || !/app:app/i.test(cmd) || (expectedPid && !new RegExp('--port\\s+' + (new URL(cfg.baseUrl).port || 80) + '(?:\\s|$)').test(cmd))) {
       throw new Error(`pid ${pid} does not look like the Muse bridge; refusing to stop it`);
     }
-    spawnSync('taskkill.exe', ['/PID', String(pid), '/T', '/F'], { encoding: 'utf8', windowsHide: true, timeout: 20000 });
+    spawnSync(systemTool('taskkill.exe'), ['/PID', String(pid), '/T', '/F'], { encoding: 'utf8', windowsHide: true, timeout: 20000 });
   } else {
     try { process.kill(-pid, 'SIGTERM'); } catch { try { process.kill(pid, 'SIGTERM'); } catch {} }
   }

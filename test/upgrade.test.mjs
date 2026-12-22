@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { recoverBridge, upgradeBridge } from '../src/upgrade.js';
+import { unprotectSecret, DPAPI_SCHEMA } from '../src/dpapi.js';
 
 const version = '0.2.0';
 const windows = { skip: process.platform !== 'win32' };
@@ -97,6 +98,34 @@ for (const fault of ['install', 'stage', 'account count', 'busy', 'account chang
     }
   });
 }
+
+test('failed candidate shutdown preserves the journal and prevents a second listener', windows, async t => {
+  const f = fixture(t);
+  const stop = f.ops.stopBridge;
+  f.ops.atomicWrite = () => { throw new Error('manifest write failed'); };
+  f.ops.stopBridge = c => f.role(c)==='final' ? {stopped:false,stillAlive:true} : stop(c);
+  await assert.rejects(f.run(), /新桥未能停止/);
+  assert.equal(f.calls.includes('start-old'), false);
+  const j = JSON.parse(read(join(f.cfg.home,'bridge-upgrade.json')));
+  assert.equal(j.phase,'committing');
+  assert.ok(existsSync(j.stageHome));
+  f.unchanged();
+});
+
+test('legacy accounts are sealed before the probe, leaving the old file intact', windows, async t => {
+  const f = fixture(t,1);
+  const original = JSON.stringify([{id:'fixture',enabled:false}]);
+  writeFileSync(f.accounts,original);
+  const start = f.ops.startBridge;
+  f.ops.startBridge = async (cfg,opts) => {
+    const record = JSON.parse(read(join(cfg.backendDir,'data','accounts.json')));
+    assert.equal(record.schema,'dsh-muse-connect/accounts/dpapi-user/v1');
+    assert.equal(unprotectSecret({schema:DPAPI_SCHEMA,protected:record.protected}), original);
+    return start(cfg,opts);
+  };
+  assert.equal((await f.run()).accounts,1);
+  assert.equal(read(f.accounts),original);
+});
 
 test('a second upgrade leaves the existing lock and bridge intact', windows, async t => {
   const f = fixture(t);

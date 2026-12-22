@@ -8,7 +8,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/DeepSeek%20Harness-provider-2f6fed" alt="DeepSeek Harness provider">
-  <img src="https://img.shields.io/badge/version-0.2.0-blue" alt="version 0.2.0">
+  <img src="https://img.shields.io/badge/version-0.2.2-blue" alt="version 0.2.2">
   <img src="https://img.shields.io/badge/platform-Windows-0078D4" alt="仅支持 Windows">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="MIT license">
 </p>
@@ -36,12 +36,12 @@
 | 明确生成图片或视频，并拿到媒体文件 | dsh-muse-media |
 | 让 Muse 参与当前 DSH 对话、阅读上下文、调用 DSH 工具 | dsh-muse-connect |
 
-本插件把已登录的个人版 Muse 账号作为 DeepSeek Harness（DSH）的模型 provider。0.2.0 默认使用结构化兼容模式。Muse 每一步返回一个受校验的单步计划或答案，由 DSH 管理上下文、工具审批、工具执行和结果回传。显式选择 `native` 时才使用本机设备节点。
+本插件把已登录的个人版 Muse 账号作为 DeepSeek Harness（DSH）的模型 provider。默认使用结构化兼容模式。Muse 每一步返回一个受校验的单步计划或答案，由 DSH 管理上下文、工具审批、工具执行和结果回传。显式选择 `native` 时才使用本机设备节点。
 
 ## 工作方式
 
 1. 在 DSH 模型选择器中选择「Muse（个人版） · Auto」。
-2. DSH 把当前对话和可用工具定义交给本机桥。默认 structured 模式把工具 schema 和当前步骤 ID交给 Muse。
+2. DSH 把当前对话和可用工具定义交给本机桥。默认 structured 模式把工具 schema 和当前步骤 ID 交给 Muse。
 3. 本机桥通过隔离浏览器复用已登录的 Muse 网页会话。
 4. Muse 返回完整的单步计划或答案，插件校验后交给 DSH 执行工具，并把结果回传到下一步。
 5. structured 模式不注册设备节点，也不下载 Muse 媒体。明确的图片和视频生成任务继续使用 dsh-muse-media。
@@ -74,7 +74,7 @@
 
 ## 与 dsh-muse-media 的区别
 
-| 项目 | dsh-muse-media | dsh-muse-connect 0.2.0 |
+| 项目 | dsh-muse-media | dsh-muse-connect 0.2.2 |
 | --- | --- | --- |
 | DSH 角色 | 提供 muse_connect_image 和 muse_connect_video 工具 | 注册 muse 模型 provider |
 | 触发方式 | 明确提交图片或视频任务 | 选中 Muse 后，普通对话也会发送给 Muse |
@@ -109,7 +109,7 @@ DSH 官方安装包目前不预置第三方索引。添加后，Discover 会显�
 
 ### 需要稳定调用本地工具时
 
-如果 Muse 只回复“正在调用”或报 `node_invoke_timeout`，先核对 DSH 工具记录及已生成的文件。0.2.0 默认使用结构化兼容模式。请先关闭对应 profile 的旧 DSH 进程，保留本地桥。
+如果 Muse 只回复“正在调用”或报 `node_invoke_timeout`，先核对 DSH 工具记录及已生成的文件。默认使用结构化兼容模式。请先关闭对应 profile 的旧 DSH 进程，保留本地桥。
 
 ```powershell
 $env:MUSE_CONNECT_TOOL_TRANSPORT = 'structured'
@@ -124,7 +124,7 @@ dsh --profile muse-connect
 
 ### 原生设备模式（兼容选项）
 
-使用 0.2.0 的插件和配套桥。每轮的设备名和编号带有相同的随机后缀。新页面注册后，桥在发送任务前会跨越启动阶段检查心跳，默认至少观察 16 秒。连接切换时会重新注册并确认心跳，超过注册预算则在发送前报错。正常运行时每隔约 4 秒发送心跳，工具结果优先提交。
+使用原生设备模式时，请先核对插件与桥的版本。每轮的设备名和编号带有相同的随机后缀。新页面注册后，桥在发送任务前会跨越启动阶段检查心跳，默认至少观察 16 秒。连接切换时会重新注册并确认心跳，超过注册预算则在发送前报错。正常运行时每隔约 4 秒发送心跳，工具结果优先提交。
 
 在「设置 → Muse Connect → 最近回合」查看启用设备工具的回合。旧记录没有这些计数。
 
@@ -140,15 +140,19 @@ dsh --profile muse-connect
 
 只有网关在本轮唯一一条助手消息中返回明确的用量字段时，才显示对应的词元或额度。缺少扣费数据时显示「单次扣费未提供」。点击「检测」后，如果连续两次读取到同一周的重置时间和有效百分比，会显示两次检测间的变化。这个差值包括该账号在其他地方的使用。
 
-## 升级到 0.2.0
+## 升级到 0.2.2
 
-先将独立 profile 中的插件更新到 0.2.0。使用原 Windows 用户和原来的 `MUSE_CONNECT_HOME`，进入该 profile 的 `node_modules/dsh-muse-connect` 目录。暂停新对话、登录和账号管理操作，等待所有回合结束。
+本版只从 PowerShell 7 的标准安装位置或 Windows 系统目录调用 DPAPI，不再通过工作目录、PATH 或 `MUSE_CONNECT_POWERSHELL` 查找程序。若只安装了自定义路径的 PowerShell 7，插件会使用 Windows PowerShell。请保留现有加密配置。
+
+原生模式下，如果前一次工具已执行而后续调用超时，先检查 DSH 工具记录和实际输出。已经发生的文件修改不会自动撤销。
+
+先将独立 profile 中的插件更新到 0.2.2。使用原 Windows 用户和原来的 `MUSE_CONNECT_HOME`，进入该 profile 的 `node_modules/dsh-muse-connect` 目录。暂停新对话、登录和账号管理操作，等待所有回合结束。
 
 ```powershell
 node .\run.mjs bridge check-upgrade
 ```
 
-确认 `ready` 和 `safeToStop` 均为 `true`。如果 `currentVersion` 已是 `0.2.0`，通常无需再次升级。否则执行以下命令。
+确认 `ready` 和 `safeToStop` 均为 `true`。如果已安装 0.2.0 或 0.2.1 的配套桥，Python 源码与依赖均未变化，通常只需更新插件并重启对应的 DSH 实例。此时设置页仍会显示桥的原安装版本。若使用更早的桥或需要同步安装版本，请执行以下命令。
 
 ```powershell
 node .\run.mjs bridge upgrade --python python
@@ -297,10 +301,10 @@ node .\run.mjs status
 
 ## 安装到 DSH（隔离 profile）
 
-0.2.0 发布后，Windows 用户可用以下命令安装到独立的 `muse-connect` profile。DSH 会自动登记插件。发布前验证时可将包名和版本替换为本地 `.tgz` 文件的绝对路径。
+Windows 用户可用以下命令安装到独立的 `muse-connect` profile。DSH 会自动登记插件。发布前验证时可将包名和版本替换为本地 `.tgz` 文件的绝对路径。
 
 ```powershell
-dsh plugin --profile muse-connect add dsh-muse-connect@0.2.0
+dsh plugin --profile muse-connect add dsh-muse-connect@0.2.2
 ```
 
 安装后，请在该 profile 的 `node_modules/dsh-muse-connect` 目录按[内置桥说明](#安装并启动内置桥)安装并启动 Python 桥，再按[登录说明](#登录账号)用小号登录。在同一 profile 中选择「Muse（个人版） · Auto」。
@@ -340,7 +344,7 @@ npm test                 # Schema/提示词/预算、DPAPI 与配置、内置桥
 node test/offline-dsh.mjs --fixture  # 隔离小项目，两次修复，校验三次测试结果
 node test/offline-dsh.mjs --long     # 同一流程，主动拉长至五分钟以上
 python test/bridge-timeout-integration.py  # Python 桥与 Node 适配器，模拟云端
-npm run test:offline     # 真实 DSH headless + 本地脚本化 pi-native 替身，两次工具调用
+npm run test:offline     # 真实 DSH headless + 本地模拟桥，默认模式和原生模式各执行两次工具调用
 ```
 
 `test/live-dsh.mjs` 是真实账号探针回归：需要桥已启动、账号已导入并设置 `MUSE_CONNECT_HOME`。2026-12-19 实测 `pass=true`：DSH 退出码 0，`dsh_probe` 只执行一次，`request_id == callId`，最终回答仅含执行生成的 receipt，耗时 138 秒。

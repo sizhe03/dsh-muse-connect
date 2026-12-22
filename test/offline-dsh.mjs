@@ -1,5 +1,5 @@
 // Offline end-to-end regression: real DSH headless loads the dsh-muse-connect bundle and
-// executes two DSH tools requested by a scripted loopback pi-native mock. No Muse/network.
+// executes real DSH tools against a scripted loopback bridge. No Muse/network.
 import { createServer } from 'node:http';
 import { spawn, execFileSync } from 'node:child_process';
 import { once } from 'node:events';
@@ -11,6 +11,9 @@ import { fileURLToPath } from 'node:url';
 
 const long = process.argv.includes('--long');
 const fixture = long || process.argv.includes('--fixture');
+const structured = process.argv.includes('--structured');
+if (structured && fixture) throw new Error('Run the native fixture separately');
+const stepIds = new Set();
 const pause = ms => new Promise(resolve=>setTimeout(resolve,ms));
 const here = dirname(fileURLToPath(import.meta.url));
 const project = dirname(here);
@@ -43,6 +46,22 @@ const server = createServer((req, res) => {
       }
       if (req.method === 'POST' && req.url === '/pi/v1/turn') {
         const body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+        if (structured) {
+          const id = body.prompt.match(/\["call","([0-9a-f-]+)"/)?.[1];
+          if (!id || stepIds.has(id) || body.node || body.grace_timeout !== 0) throw Error('invalid structured step');
+          stepIds.add(id);
+          const probe = body.prompt.match(/OFFLINE-RECEIPT-[A-F0-9]{16}/)?.[0];
+          const count = body.prompt.match(/OFFLINE-COUNT-[A-F0-9]{8}:3/)?.[0];
+          let plan;
+          if (stepIds.size === 1 && body.prompt.includes(nonce)) plan = ['call',id,'dsh_probe',{nonce,tags:['alpha','beta']}];
+          else if (stepIds.size === 2 && probe) plan = ['call',id,'dsh_count',{items:[1,2,3]}];
+          else if (stepIds.size === 3 && probe && count) plan = ['answer',id,probe+' '+count];
+          else throw Error('missing structured tool result or unexpected step');
+          res.writeHead(200, {'content-type':'text/event-stream; charset=utf-8'});
+          res.write('event: final_text\ndata: '+JSON.stringify({text:JSON.stringify(plan)})+'\n\n');
+          res.end('event: done\ndata: {"status":"completed"}\n\n');
+          return;
+        }
         const commands = body.node?.commands_v2 || {};
         evidence.node = { nodeId: body.node?.node_id || null, commands: Object.keys(commands).sort(), probe: commands.dsh_probe || null, count: commands.dsh_count || null };
         evidence.promptPreview = { chars: String(body.prompt || '').length, hasNode: /device node/i.test(body.prompt || ''), hasProbeCatalog: /- dsh_probe:/.test(body.prompt || ''), hasSystemContext: /offline harness system marker/i.test(body.prompt || '') };
@@ -118,6 +137,9 @@ try {
   for (const d of [home, data, records, cwd]) mkdirSync(d, { recursive: true });
   const env = { ...process.env, DSH_HOME: home, MUSE_CONNECT_HOME: data, MUSE_CONNECT_DEBUG: '1', DSH_OFFLINE_RECORD_DIR: records, DSH_OFFLINE_NONCE: nonce, NO_PROXY: '127.0.0.1' };
   delete env.MUSE_CONNECT_CONFIG;
+  // Exercise the installed default in structured mode and opt in for device fixtures.
+  if (structured) delete env.MUSE_CONNECT_TOOL_TRANSPORT;
+  else env.MUSE_CONNECT_TOOL_TRANSPORT = 'native';
   delete env.MUSE_CONNECT_BRIDGE_URL; delete env.MUSE_CONNECT_BRIDGE_KEY;
   const options = { env, cwd, windowsHide: true, encoding: 'utf8' };
   writeFileSync(join(data, 'provider.json'), JSON.stringify({ baseUrl: `http://127.0.0.1:${port}`, apiKey, provider: 'muse', displayName: 'Muse（个人版）' }, null, 2));
@@ -176,7 +198,14 @@ try {
   evidence.finalText = finalEvent?.text || '';
   const expected=fixture?8:2;
   const receipts=(stderr.match(/\[dsh-muse-connect\] invoke_ack /g)||[]).length;
-  evidence.pass = Boolean(receipts===expected && (!long || evidence.activeMs>300000) &&
+  evidence.structuredSteps = stepIds.size;
+  evidence.pass = structured ? Boolean(code === 0 && !evidence.timeout && stepIds.size === 3 &&
+    receipts === 0 && evidence.results.length === 0 && calls.length === 2 && results.length === 2 &&
+    probeRecord && countRecord && probeRecord.callId === calls[0].callId && countRecord.callId === calls[1].callId &&
+    probeRecord.callId !== countRecord.callId && probeRecord.args.tags?.join(',') === 'alpha,beta' &&
+    countRecord.args.items.join(',') === '1,2,3' && finalEvent?.reason?.kind === 'completed' &&
+    evidence.finalText === probeRecord.receipt+' '+countRecord.receipt+':3') :
+    Boolean(receipts===expected && (!long || evidence.activeMs>300000) &&
     (!fixture || (evidence.checks?.length===3 && evidence.limits.hard===1800)) &&
     evidence.tools.length===expected && evidence.tools.every((tool,i)=>tool.request_id===calls[i]?.callId && tool.request_id===evidence.results[i]?.request_id) &&
     code === 0 && !evidence.timeout && probeRecord && countRecord && calls.length === expected && results.length === expected &&

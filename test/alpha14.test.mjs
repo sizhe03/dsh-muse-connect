@@ -64,8 +64,29 @@ function mock(t,after,options={}) {
     }
     return Response.json({ok:true});
   });
-  return {adapter:createMuseAdapter({nodeId:'fixture',baseUrl:'http://127.0.0.1:1',apiKey:'offline',...options}),posts,turns,cancels};
+  return {adapter:createMuseAdapter({nodeId:'fixture',baseUrl:'http://127.0.0.1:1',apiKey:'offline',...options}),posts,turns,cancels,
+    disconnect: () => source.close()};
 }
+test('a later native invoke timeout warns about prior effects and never replays the first call',async t=>{
+  const after=ack('r1')+frame('final_text',{text:'node_invoke_timeout: Invoke timed out after 120000ms'})+done;
+  const {adapter,posts,turns}=mock(t,after,{toolTransport:'native'});
+  assert.equal((await collect(adapter,[user])).at(-1).reason.kind,'tool-calls');
+  await assert.rejects(collect(adapter,history),/此前的工具可能已经执行/);
+  assert.equal(posts.length,1);
+  assert.equal(turns.length,1);
+  assert.equal((await collect(adapter,[user])).at(-1).reason.kind,'stop');
+  assert.equal(posts.length,1);
+});
+test('a disconnected native turn awaiting a tool cannot block a fresh user request',async t=>{
+  const {adapter,turns,posts,disconnect}=mock(t,null,{toolTransport:'native'});
+  assert.equal((await collect(adapter,[user])).at(-1).reason.kind,'tool-calls');
+  await assert.rejects(collect(adapter,[user]),/同一会话已有请求/);
+  disconnect();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal((await collect(adapter,[user])).at(-1).reason.kind,'stop');
+  assert.equal(turns.length,2);
+  assert.equal(posts.length,0);
+});
 for(const [name,after,reason] of [
   ['warning',frame('warning',{message:'nodes.invoke_result failed: offline'})+done,/delivery failed/],
   ['wrong ID',ack('other')+done,/missing tool receipts/],
