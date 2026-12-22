@@ -16,8 +16,8 @@
         "zh": "Muse Connect · 对话模型"
       },
       "description": {
-        "en": "Adds Muse as a chat model on Windows using an unofficial web session. DSH manages tool approvals and execution. Alpha builds may trigger account restrictions. Use a test account and avoid your main account.",
-        "zh": "在 Windows 上通过非官方网页会话把 Muse 接入模型选择器，支持对话和由 DSH 审批、执行的工具调用。Alpha 版有账号受限风险，优先用小号，不建议使用大号。"
+        "en": "Adds Muse to the DSH model picker on Windows. DSH handles tool approvals and execution. Structured tool calls are enabled by default. The unofficial web connection may put your account at risk. Use a test account.",
+        "zh": "在 Windows 上将 Muse 加入 DSH 模型选择器。默认使用结构化工具调用，由 DSH 审批和执行。非官方网页接入可能导致账号受限，建议使用测试账号。"
       },
       "icon": "icon.webp",
       "author": "sizhe03",
@@ -26,6 +26,17 @@
         "url": "https://github.com/sizhe03/dsh-muse-connect"
       },
       "versions": [
+        {
+          "version": "0.2.2",
+          "publishTimestamp": 1797933114,
+          "source": {
+            "type": "npm",
+            "registry": "https://registry.npmjs.org"
+          },
+          "engines": {
+            "dsh": ">=0.3.0-rc.1 <0.4.0-0"
+          }
+        },
         {
           "version": "0.2.1",
           "publishTimestamp": 1797928768,
