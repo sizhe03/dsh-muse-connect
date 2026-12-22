@@ -29,7 +29,7 @@ export function excerpt(text, max) {
 
 // Keep recent records with their role, tool name, call ID and outcome. Never include
 // hidden reasoning or raw tool arguments. Results are historical data, not commands.
-function historyOf(messages, currentIndex, budget, includeTools) {
+function historyOf(messages, currentIndex, budget, includeTools, maxToolResultChars = 8000) {
   const calls = new Map();
   const rows = [];
   for (const [i,m] of messages.entries()) {
@@ -37,26 +37,27 @@ function historyOf(messages, currentIndex, budget, includeTools) {
     const after = i > currentIndex && currentIndex >= 0 ? 'During current task / ' : '';
     if (m.role === 'assistant' || m.role === 'user') {
       const text = textOf(m.content).trim();
-      if (text) rows.push([after + (m.role === 'assistant' ? 'Assistant' : userRequest(m) ? 'User' : 'DSH context'), text]);
+      if (text) rows.push([after + (m.role === 'assistant' ? 'Assistant' : userRequest(m) ? 'User' : 'DSH context'), text, false]);
       if (includeTools && m.role === 'assistant' && Array.isArray(m.content)) {
         for (const block of m.content) {
           if (block?.type !== 'tool-call' || !block.id) continue;
           const label = excerpt(String(block.name || 'unknown'), 128) + ' #' + excerpt(String(block.id), 128);
           calls.set(block.id, label);
-          rows.push([after + 'Tool call', label]);
+          rows.push([after + 'Tool call', label, false]);
         }
       }
     } else if (includeTools && m.role === 'tool') {
       const label = calls.get(m.toolCallId) || '#' + excerpt(String(m.toolCallId || 'unknown'), 128);
-      rows.push([after + 'Tool result ' + label + (m.isError ? ' ERROR' : ' OK'), textOf(m.content) || '[no text]']);
+      rows.push([after + 'Tool result ' + label + (m.isError ? ' ERROR' : ' OK'), textOf(m.content) || '[no text]', true]);
     }
   }
   const recent = [];
   for (let i=rows.length-1; i>=0 && budget>0; i--) {
-    const [role,text] = rows[i];
+    const [role,text,isToolResult] = rows[i];
     const label = role + ': ';
     if (budget <= label.length + 24) break;
-    const line = label + excerpt(text, Math.min(8000,budget-label.length));
+    const limit = isToolResult ? Math.max(1, Number(maxToolResultChars) || 8000) : 8000;
+    const line = label + excerpt(text, Math.min(limit,budget-label.length));
     recent.push(line);
     budget -= line.length + 2;
   }
@@ -65,7 +66,7 @@ function historyOf(messages, currentIndex, budget, includeTools) {
 
 /**
  * @param {object} opts DSH stream options (messages, system, tools)
- * @param {{nodeId:string,nodeDisplayName:string,toolCatalog:string,maxHistoryChars:number,maxSystemChars:number}} cfg
+ * @param {{nodeId:string,nodeDisplayName:string,toolCatalog:string,maxHistoryChars:number,maxSystemChars:number,maxToolResultChars:number}} cfg
  */
 export function buildMusePrompt(opts, cfg) {
   const messages = Array.isArray(opts?.messages) ? opts.messages : [];
@@ -80,7 +81,7 @@ export function buildMusePrompt(opts, cfg) {
   const lastUser = messages.findLastIndex(m => userRequest(m) && (textOf(m.content).trim() || (Array.isArray(m.content) && m.content.some(b => b?.type === 'image'))));
   const current = lastUser >= 0 ? textOf(messages[lastUser].content).trim() || 'Describe the attached image(s).' : 'Continue the task.';
   const system = excerpt(systems.join('\n\n'), cfg.maxSystemChars ?? 16000);
-  const history = historyOf(messages, lastUser, cfg.maxHistoryChars ?? 24000, !opts?.purpose);
+  const history = historyOf(messages, lastUser, cfg.maxHistoryChars ?? 24000, !opts?.purpose, cfg.maxToolResultChars ?? 8000);
   const hasTools = Boolean(cfg.toolCatalog);
   const parts = [
     'You are Muse, acting as the model behind DeepSeek Harness (DSH) for this turn.',

@@ -79,7 +79,7 @@ if (cmd === 'status') {
     const res = await fetch(`${cfg.baseUrl}/pi/v1/models`, { headers: { authorization: `Bearer ${cfg.apiKey}` }, signal: AbortSignal.timeout(30000) });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
-    console.log(JSON.stringify({ config: cfg.file, provider: cfg.provider, displayName: cfg.displayName, bridge: cfg.baseUrl, keyProtected: cfg.protected, backendDir: cfg.backendDir || null, selectedModel: data.selected_model || null, models: (data.available_models || []).map(m => m.id) }, null, 2));
+    console.log(JSON.stringify({ config: cfg.file, provider: cfg.provider, displayName: cfg.displayName, bridge: cfg.baseUrl, toolTransport: cfg.toolTransport, keyProtected: cfg.protected, backendDir: cfg.backendDir || null, selectedModel: data.selected_model || null, models: (data.available_models || []).map(m => m.id) }, null, 2));
   } catch (error) { console.error('status 检查失败：' + String(error?.message || error)); process.exitCode = 1; }
   process.exit(process.exitCode || 0);
 }

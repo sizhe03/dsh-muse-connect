@@ -208,6 +208,7 @@ async function switchBridge(cfg, { targetVersion, python = 'python', chromiumPat
       bridge: cfg.baseUrl, accounts: count, stagingPort: String(port) };
   } catch (error) {
     const problems = [];
+    let newStopped = true;
     if (manifestWritten) {
       try {
         if (oldManifest === null) rmSync(manifest, { force: true });
@@ -218,10 +219,10 @@ async function switchBridge(cfg, { targetVersion, python = 'python', chromiumPat
     if (attempted && spawnedPid) {
       try {
         const result = stop(attempted, { expectedPid: spawnedPid });
-        if (result.stillAlive || (!result.stopped && !result.reason)) problems.push('新桥未能停止');
-      } catch (e) { problems.push('新桥清理失败：' + e.message); }
+        if (result.stillAlive || (!result.stopped && !result.reason)) { newStopped = false; problems.push('新桥未能停止'); }
+      } catch (e) { newStopped = false; problems.push('新桥清理失败：' + e.message); }
     }
-    if (oldStopped) {
+    if (oldStopped && newStopped) {
       try {
         const restored = await start(cfg);
         verifyAccounts(restored, initial.accounts);

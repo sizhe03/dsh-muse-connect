@@ -27,7 +27,7 @@ export function createMuseAdapter(config, { resolveAttachments, debug = (...args
   }
 
   async function* streamAux(opts) {
-    const prompt = buildMusePrompt(opts, { nodeId: config.nodeId, nodeDisplayName: config.nodeDisplayName, toolCatalog: '', maxHistoryChars: config.maxHistoryChars, maxSystemChars: config.maxSystemChars });
+    const prompt = buildMusePrompt(opts, { nodeId: config.nodeId, nodeDisplayName: config.nodeDisplayName, toolCatalog: '', maxHistoryChars: config.maxHistoryChars, maxSystemChars: config.maxSystemChars, maxToolResultChars: config.maxToolResultChars });
     const turn = new MuseTurn(config, { prompt, node: null, debug });
     turn.start();
     let idx = 0;
@@ -57,8 +57,15 @@ export function createMuseAdapter(config, { resolveAttachments, debug = (...args
     const key = opts?.sessionId || opts?.session?.id || 'default';
     let state = turns.get(key);
     const messages = Array.isArray(opts?.messages) ? opts.messages : [];
-    if (reading.has(key) || (state && !messages.some(m => m?.role === 'tool' && state.turn.pending.has(m.toolCallId))))
-      throw new Error('同一会话已有请求正在执行');
+    const hasPendingResult = state && messages.some(m => m?.role === 'tool' && state.turn.pending.has(m.toolCallId));
+    if (reading.has(key) || (state && !hasPendingResult)) {
+      if (state && !hasPendingResult && (state.turn.closed || state.turn.finished || state.turn.error)) {
+        turns.delete(key);
+        state = undefined;
+      } else {
+        throw new Error('同一会话已有请求正在执行');
+      }
+    }
     const latest = messages.findLast(m => userRequest(m) || m?.role === 'assistant' || m?.role === 'tool');
     const content = !state && latest?.role === 'user' && latest.content;
     const blocks = Array.isArray(content) ? content.filter(b => b?.type === 'image') : [];
@@ -85,7 +92,7 @@ export function createMuseAdapter(config, { resolveAttachments, debug = (...args
       const nodeDisplayName = (config.nodeDisplayName || 'DSH Muse Connect') + ' ' + suffix;
       const planId = hasTools && config.toolTransport === 'structured' ? randomUUID() : null;
       const plan = planId ? planInstructions(planId, tools) : '';
-      let prompt = buildMusePrompt(input, { nodeId, nodeDisplayName, plan, toolCatalog: hasTools && !plan ? toolCatalogForPrompt(tools) : '', maxHistoryChars: config.maxHistoryChars, maxSystemChars: config.maxSystemChars });
+      let prompt = buildMusePrompt(input, { nodeId, nodeDisplayName, plan, toolCatalog: hasTools && !plan ? toolCatalogForPrompt(tools) : '', maxHistoryChars: config.maxHistoryChars, maxSystemChars: config.maxSystemChars, maxToolResultChars: config.maxToolResultChars });
       if (recoveryNote) prompt += `\n\n--- Recovery note ---\n${recoveryNote}`;
       const node = hasTools && !plan ? { node_id: nodeId, display_name: nodeDisplayName, platform: 'windows', commands_v2: commands } : null;
       const requested = input?.model && input.model !== 'muse' && input.model !== 'auto' ? input.model : null;
@@ -209,7 +216,7 @@ export function createMuseAdapter(config, { resolveAttachments, debug = (...args
           }
           forget();
           const full = state.turn.finalText;
-          if (state.turn.node && !state.turn.seenCalls.size && /^node_invoke_timeout:\s*Invoke timed out after \d+ms\s*$/mi.test(state.turn.historyText)) {
+          if (state.turn.node && /^node_invoke_timeout:\s*Invoke timed out after \d+ms\s*$/mi.test(`${state.turn.historyText || ''}\n${state.turn.streamText || ''}`)) {
             throw new Error('Muse 设备调用超时，本轮未收到 DSH 工具请求。请检查现有结果，确认后再重试。');
           }
           if (!full) throw new Error('Muse returned no final text');

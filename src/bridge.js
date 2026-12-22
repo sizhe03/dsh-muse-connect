@@ -206,7 +206,10 @@ export function stopBridge(cfg, { expectedPid } = {}) {
     try { process.kill(-pid, 'SIGTERM'); } catch { try { process.kill(pid, 'SIGTERM'); } catch {} }
   }
   const deadline = Date.now() + 8000;
-  while (Date.now() < deadline && pidAlive(pid)) spawnSync(process.platform === 'win32' ? 'cmd.exe' : 'sh', process.platform === 'win32' ? ['/c', 'ping -n 1 127.0.0.1 >nul'] : ['-c', 'sleep 0.2'], { windowsHide: true });
+  while (Date.now() < deadline && pidAlive(pid)) {
+    if (process.platform === 'win32') Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200);
+    else spawnSync('sh', ['-c', 'sleep 0.2'], { windowsHide: true });
+  }
   const alive = pidAlive(pid);
   if (!alive) rmSync(pidFile, { force: true });
   return { stopped: !alive, pid, stillAlive: alive };

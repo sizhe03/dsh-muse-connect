@@ -134,6 +134,10 @@ export class MuseTurn {
     (async () => {
       try {
         const body = { prompt: this.prompt, ...(this.images.length ? { images: this.images } : {}), client_id: this.clientId, first_token_timeout: Math.ceil(idleTimeoutMs / 1000), idle_timeout: Math.ceil(idleTimeoutMs / 1000), timeout: Math.ceil(requestTimeoutMs / 1000), settle_timeout: 20 };
+        // Structured steps are independent requests. Ask the bundled bridge to
+        // release the account immediately instead of holding its native grace
+        // window for a follow-up device turn that will never arrive.
+        if (this.config.toolTransport === 'structured') body.grace_timeout = 0;
         if (this.node) body.node = this.node;
         if (this.model) body.model = this.model;
         let res = null;
@@ -148,8 +152,8 @@ export class MuseTurn {
             delete body.images;
             this._clearTimers();
             this._arm('turn', requestTimeoutMs);
-            this._progress();
             this.turnId = res.headers.get('x-muse-turn-id') || null;
+            this._progress();
             break;
           }
           if (this.images.length && res.status === 404) throw new Error('本机桥不支持图片输入，请先执行 bridge upgrade');

@@ -618,10 +618,19 @@ def register(app, g):
     def _pi_hosts_shutdown():
         REG.close_all("muse2api shutdown")
 
-    def host_cfg(TO):
+    def host_cfg(TO, body=None):
         # hold cap: max time one turn may keep the page/device/account (watcher cancels, reaper backs it up)
+        grace = _envf("PI_NATIVE_HOLD_GRACE", 10)
+        requested = (body or {}).get("grace_timeout")
+        if requested is not None:
+            try:
+                requested = float(requested)
+                if 0 <= requested <= 60:
+                    grace = requested
+            except (TypeError, ValueError):
+                pass
         return {"cap": _envf("PI_NATIVE_HOLD_CAP", TO["turn"]), "watch": _envf("PI_NATIVE_WATCH_INTERVAL", 3),
-                "grace": _envf("PI_NATIVE_HOLD_GRACE", 10), "heartbeat": TO["heartbeat"],
+                "grace": grace, "heartbeat": TO["heartbeat"],
                 "reaper_slack": _envf("PI_NATIVE_REAPER_SLACK", 60), "cancel_wait": _envf("PI_NATIVE_CANCEL_WAIT", 30),
                 "status_timeout": _envf("PI_NATIVE_STATUS_TIMEOUT", 10),
                 # Opening includes the account lease, browser login readiness,
@@ -952,7 +961,7 @@ def register(app, g):
         if not cands:
             raise HTTPException(400, "no Muse account imported in muse2api")
         kind, h = start_or_busy(REG, session_id, client_id, prompt, tid,
-                                lambda acc: ThreadHost(REG, RealOps(body, TO, acc), client_id, host_cfg(TO), log, session_id=session_id),
+                                lambda acc: ThreadHost(REG, RealOps(body, TO, acc), client_id, host_cfg(TO, body), log, session_id=session_id),
                                 wait_s=TO["connect"] + 120, accounts=cands)
         if kind == "account_busy":
             log.warning("pi_host %s", json.dumps({"event": "account_busy_rejected", "session_id": session_id, **h}))

@@ -271,3 +271,33 @@ node test/pack-check.mjs
 `E:\codex-dshchajian\features-020\installed-dsh\evidence\你的DSH实测.md`
 
 其中包含 Web、桌面、账号、桥重启和工具回合的历史记录。不要把其中可能含有本机路径的文件直接公开到 npm 包中。
+
+## 11. 审阅后的已落实修复
+
+审阅文档中的结论已逐项判断。以下意见已确认成立并已落地：
+
+- structured 默认值继续保留。
+- structured 请求向 bundled bridge 传 `grace_timeout: 0`，正常单步完成后立即释放账号，不再无意义持有 10 秒 GRACE。
+- `planInstructions` 增加字段短描述、数组 `items` 类型、枚举和有限深度的嵌套对象说明。`parsePlan` 的严格白名单、类型、必填项和额外字段校验没有放宽。
+- `parsePlan` 只接受完整单层 Markdown JSON 围栏。混合自然语言、双围栏和围栏内非法参数仍拒绝。
+- structured 历史中的工具结果上限现在使用 `maxToolResultChars`，仍受总 `maxHistoryChars` 预算约束，也不回传原始工具参数。
+- native 终结状态会清理死会话，避免后续新消息永久得到“同一会话已有请求正在执行”。
+- native 任意一步出现独立的 `node_invoke_timeout` 都失败闭锁，不再只检查第一次工具调用。
+- bridge 升级回滚时，新桥停止失败不会盲目重启旧桥。
+- Windows 停桥轮询改为进程内休眠，避免高频创建 `cmd.exe` 和 `ping.exe`。
+- `run.mjs status` 现在显示生效的 `toolTransport`。
+- README、CHANGELOG 和 package description 已同步默认 structured 语义。
+
+媒体展示记录没有混入 structured 工具计划，继续由 `dsh-muse-media` 负责。审批无条件 `allowed-once` 仍只作为本机用户明确要求的测试设置，未被插件代码实现。
+
+修复后的验证结果：
+
+- Node 测试：111 passed，0 failed
+- `node test/pack-check.mjs`：通过，314132 bytes，44 files
+- Python bridge regression：42 tests，全部通过
+- Python bridge timeout integration：通过
+- `git diff --check`：通过
+- 修复后的 JS 已同步到桌面实际插件目录
+- 修复后的 Python bridge 已同步到实际运行 bridge 并重启，健康检查 HTTP 200，账号 1 个，DPAPI 账号可读
+
+本轮没有声称 native 的偶发上游不调用问题已经消失。产品默认路径已经绕开该不稳定链路，native 仍作为显式兼容选项保留。

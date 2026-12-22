@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createMuseAdapter } from '../src/adapter.js';
 import { toolsToCommands } from '../src/tool-schema.js';
-import { parsePlan, preventReplay } from '../src/structured.js';
+import { parsePlan, planInstructions, preventReplay } from '../src/structured.js';
 import { loadConfig } from '../src/config.js';
 import { SetupService } from '../setup.js';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -37,7 +37,8 @@ async function step(a, messages, extra={}) {
 test('only one complete, current, allowlisted action with valid fields may reach DSH', () => {
   const ok=call('id');
   assert.deepEqual(parsePlan(ok,'id',entries),{name:'probe',arguments:'{"nonce":"123"}'});
-  for(const raw of [ok+ok,'please '+ok,'```json\n'+ok+'\n```',call('old'),call('id',{}),
+  assert.deepEqual(parsePlan('```json\n'+ok+'\n```','id',entries),{name:'probe',arguments:'{"nonce":"123"}'});
+  for(const raw of [ok+ok,'please '+ok,'说明\n```json\n'+ok+'\n```','```json\n```json\n'+ok+'\n```\n```',call('old'),call('id',{}),
     call('id',{nonce:123}),call('id',{nonce:'123',tags:['1']}),call('id',{nonce:'123',extra:true}),
     '["call","id","probe",{"nonce":"123","__proto__":{}}]', '["call","id","shell",{}]',
     '["answer","id",""]', '["call","id","probe",null]', 'null', '']) {
@@ -45,11 +46,21 @@ test('only one complete, current, allowlisted action with valid fields may reach
   }
 });
 
+test('plan instructions include bounded field descriptions and nested array schema', () => {
+  const text = planInstructions('id', [{ name: 'probe', description: 'Probe tool', parameters: { type: 'object', properties: {
+    tags: { type: 'array', description: 'Integer tags', items: { type: 'integer', enum: [1, 2] } },
+  } } }]);
+  assert.match(text, /Integer tags/);
+  assert.match(text, /"items":\{"type":"integer","enum":\[1,2\]\}/);
+});
+
 test('structured mode accepts only completed history, carries an actual result, and never creates a native node', async t=>{
   const a=createMuseAdapter(cfg);
   const ids=[];
   t.mock.method(globalThis,'fetch',async(url,{body})=>{
-    assert.equal(JSON.parse(body).node,undefined);
+    const payload = JSON.parse(body);
+    assert.equal(payload.node,undefined);
+    assert.equal(payload.grace_timeout,0);
     const id=idOf(body);
     ids.push(id);
     if(ids.length===1) return finish(call(id));

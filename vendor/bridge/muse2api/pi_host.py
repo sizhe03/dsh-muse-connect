@@ -376,6 +376,9 @@ class ThreadHost:
                     if self.cancel_req.is_set():
                         self.state = CLOSING
                         break
+                    if self.cfg["grace"] <= 0:
+                        self.state = CLOSING
+                        break
                     self.state = GRACE
                     self.grace_until = mono() + self.cfg["grace"]   # same hold as the GRACE transition
                 prompt = self._next_prompt()

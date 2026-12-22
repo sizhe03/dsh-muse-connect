@@ -5,10 +5,22 @@ import { userRequest } from './prompt.js';
 // Separate, explicitly selected transport. Never scan chat prose or partial
 // streams for calls. Each completed model step can propose exactly one action.
 export function planInstructions(id, tools) {
+  const compactSchema = (field, depth = 0) => {
+    const schema = field && typeof field === 'object' ? field : {};
+    const out = { type: schema.type || 'any' };
+    if (typeof schema.description === 'string' && schema.description.trim()) out.description = schema.description.trim().slice(0, 120);
+    if (Array.isArray(schema.enum) && schema.enum.length) out.enum = schema.enum.slice(0, 20);
+    if (depth < 2 && schema.items && typeof schema.items === 'object') out.items = compactSchema(schema.items, depth + 1);
+    if (depth < 1 && schema.properties && typeof schema.properties === 'object') {
+      out.properties = Object.fromEntries(Object.entries(schema.properties).slice(0, 20).map(([key, value]) => [key, compactSchema(value, depth + 1)]));
+      if (Array.isArray(schema.required) && schema.required.length) out.required = schema.required.slice(0, 20);
+    }
+    return out;
+  };
   const catalog = tools.filter(t => typeof t?.name === 'string' && t.name).map(t => {
     const schema = t.parameters || {};
     const fields = Object.entries(schema.properties || {}).map(([key, field]) =>
-      [key, field?.type || 'any', schema.required?.includes(key) ? 'required' : 'optional', ...(field?.enum ? [field.enum] : [])]);
+      [key, field?.type || 'any', schema.required?.includes(key) ? 'required' : 'optional', compactSchema(field)]);
     return [encodeToolName(t.name), String(t.description || '').slice(0, 250), fields];
   });
   return [
@@ -55,9 +67,12 @@ function valid(value, spec) {
 export function parsePlan(raw, id, entries) {
   const invalid = () => { throw new Error('Muse 返回的工具计划未通过本轮校验，未提交任何工具。'); };
   if (typeof raw !== 'string' || raw.length > 512000) invalid();
+  let text = raw.trim();
+  const fence = text.match(/^```(?:json)?\r?\n([\s\S]*?)\r?\n```$/i);
+  if (fence && !fence[1].includes('```')) text = fence[1].trim();
   let plan;
   try {
-    plan = JSON.parse(raw, (key, v) => {
+    plan = JSON.parse(text, (key, v) => {
       if (['__proto__','prototype','constructor'].includes(key) || (typeof v === 'number' && !Number.isFinite(v))) invalid();
       return v;
     });
