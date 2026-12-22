@@ -301,3 +301,9 @@ node test/pack-check.mjs
 - 修复后的 Python bridge 已同步到实际运行 bridge 并重启，健康检查 HTTP 200，账号 1 个，DPAPI 账号可读
 
 本轮没有声称 native 的偶发上游不调用问题已经消失。产品默认路径已经绕开该不稳定链路，native 仍作为显式兼容选项保留。
+
+## 12. 二轮复审 R2 处理状态
+
+最新复审文件为 `审阅回复与修复交接-供Codex执行.md`，基线 `d870997`。R2-1 和 R2-2 已修复并补测。structured fenced answer 的代码块内容不再被误杀，过期状态清理仍受 `!reading.has(key)` 保护。
+
+Node 测试 111/111 通过，pack-check 通过，diff check 通过。桌面 fenced-answer 复测未形成有效证据，因为自动化尝试未成功创建新会话，曾误发到已有会话，随后已停止桌面并重启 bridge。不要把这次误发当成产品结果。

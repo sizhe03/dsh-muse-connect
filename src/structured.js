@@ -69,7 +69,7 @@ export function parsePlan(raw, id, entries) {
   if (typeof raw !== 'string' || raw.length > 512000) invalid();
   let text = raw.trim();
   const fence = text.match(/^```(?:json)?\r?\n([\s\S]*?)\r?\n```$/i);
-  if (fence && !fence[1].includes('```')) text = fence[1].trim();
+  if (fence && !/^```/m.test(fence[1])) text = fence[1].trim();
   let plan;
   try {
     plan = JSON.parse(text, (key, v) => {

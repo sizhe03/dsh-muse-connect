@@ -38,6 +38,8 @@ test('only one complete, current, allowlisted action with valid fields may reach
   const ok=call('id');
   assert.deepEqual(parsePlan(ok,'id',entries),{name:'probe',arguments:'{"nonce":"123"}'});
   assert.deepEqual(parsePlan('```json\n'+ok+'\n```','id',entries),{name:'probe',arguments:'{"nonce":"123"}'});
+  const answer = JSON.stringify(['answer','id','示例：\n```js\nconsole.log(1)\n```']);
+  assert.deepEqual(parsePlan('```json\n'+answer+'\n```','id',entries),{text:'示例：\n```js\nconsole.log(1)\n```'});
   for(const raw of [ok+ok,'please '+ok,'说明\n```json\n'+ok+'\n```','```json\n```json\n'+ok+'\n```\n```',call('old'),call('id',{}),
     call('id',{nonce:123}),call('id',{nonce:'123',tags:['1']}),call('id',{nonce:'123',extra:true}),
     '["call","id","probe",{"nonce":"123","__proto__":{}}]', '["call","id","shell",{}]',

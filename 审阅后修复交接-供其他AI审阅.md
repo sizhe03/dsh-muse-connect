@@ -301,3 +301,17 @@ node test/pack-check.mjs
 - 修复后的 Python bridge 已同步到实际运行 bridge 并重启，健康检查 HTTP 200，账号 1 个，DPAPI 账号可读
 
 本轮没有声称 native 的偶发上游不调用问题已经消失。产品默认路径已经绕开该不稳定链路，native 仍作为显式兼容选项保留。
+
+## 12. 二轮复审 R2 更新
+
+二轮复审基线为 `d870997`。已落实：
+
+- 修复 fenced `answer` 中包含转义 Markdown 代码块时被错误拒绝的问题。只接受完整单层外层围栏，混合正文、双围栏、错误 ID 和非法参数仍拒绝。
+- 保留过期状态清理的 `!reading.has(key)` 守卫，避免图片读取期间清理活动状态。
+- 新增 fenced answer 回归测试，Node 测试仍为 111 passed / 0 failed。
+- `node test/pack-check.mjs` 通过，314135 bytes，44 files。
+- `git diff --check` 通过。
+
+二轮复审要求的桌面 fenced-answer 复测没有作为有效证据记录。一次自动化 UI 尝试未成功创建新会话，误把测试提示送入了已有的“多位歌手歌曲下载与换源”会话，随后已立即停止桌面进程、停止并重启 bridge。该错误不应被当作产品测试结果，也没有继续向桌面发送消息。
+
+桌面插件目录已同步 R2-1 和 R2-2 的 JS 文件。当前 bridge 已恢复健康，账号 1 个，DPAPI 账号可读。审批模块没有恢复官方版本，因为本机无条件 `allowed-once` 是用户明确要求的测试设置，不能擅自改变。

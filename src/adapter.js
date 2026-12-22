@@ -59,7 +59,7 @@ export function createMuseAdapter(config, { resolveAttachments, debug = (...args
     const messages = Array.isArray(opts?.messages) ? opts.messages : [];
     const hasPendingResult = state && messages.some(m => m?.role === 'tool' && state.turn.pending.has(m.toolCallId));
     if (reading.has(key) || (state && !hasPendingResult)) {
-      if (state && !hasPendingResult && (state.turn.closed || state.turn.finished || state.turn.error)) {
+      if (!reading.has(key) && state && !hasPendingResult && (state.turn.closed || state.turn.finished || state.turn.error)) {
         turns.delete(key);
         state = undefined;
       } else {
