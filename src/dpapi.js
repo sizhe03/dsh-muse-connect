@@ -9,10 +9,18 @@ export const DPAPI_SCHEMA = 'dsh-muse-connect/dpapi/v1';
 const PREFIX = 'DSH_MUSE_DPAPI:';
 const cache = new Map();
 
-function psExe(env) {
+function psCandidates(env) {
+  const candidates = [];
+  if (env.MUSE_CONNECT_POWERSHELL) candidates.push(env.MUSE_CONNECT_POWERSHELL);
+  const programFiles = env.ProgramW6432 || env.ProgramFiles || '';
+  const localAppData = env.LOCALAPPDATA || '';
+  if (programFiles) candidates.push(join(programFiles, 'PowerShell', '7', 'pwsh.exe'));
+  if (localAppData) candidates.push(join(localAppData, 'Programs', 'PowerShell', '7', 'pwsh.exe'));
+  candidates.push('pwsh.exe');
   const root = env.SystemRoot || env.windir || 'C:\\Windows';
   const direct = join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-  return existsSync(direct) ? direct : 'powershell.exe';
+  candidates.push(existsSync(direct) ? direct : 'powershell.exe');
+  return [...new Set(candidates)];
 }
 function childEnv(env) {
   const out = {};
@@ -27,13 +35,26 @@ function run(op, buffer, env = process.env) {
     `[Console]::Out.Write('${PREFIX}' + [Convert]::ToBase64String($out))`,
   ].join('\r\n');
   const encoded = Buffer.from(ps, 'utf16le').toString('base64');
-  const res = spawnSync(psExe(env), ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded], { encoding: 'utf8', input: buffer.toString('base64') + '\n', env: childEnv(env), windowsHide: true, timeout: 30000, maxBuffer: 1 << 20 });
-  if (res.error) throw res.error;
-  const line = String(res.stdout || '').split(/\r?\n/).map(s => s.trim()).find(s => s.startsWith(PREFIX));
-  if (!line) throw new Error('DPAPI returned no usable output');
-  const out = Buffer.from(line.slice(PREFIX.length), 'base64');
-  if (!out.length) throw new Error('DPAPI returned empty output');
-  return out;
+  let lastError;
+  for (const executable of psCandidates(env)) {
+    const res = spawnSync(executable, ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded], { encoding: 'utf8', input: buffer.toString('base64') + '\n', env: childEnv(env), windowsHide: true, timeout: 20000, maxBuffer: 1 << 20 });
+    if (res.error) {
+      lastError = res.error;
+      continue;
+    }
+    const line = String(res.stdout || '').split(/\r?\n/).map(s => s.trim()).find(s => s.startsWith(PREFIX));
+    if (!line) {
+      lastError = new Error('DPAPI returned no usable output');
+      continue;
+    }
+    const out = Buffer.from(line.slice(PREFIX.length), 'base64');
+    if (!out.length) {
+      lastError = new Error('DPAPI returned empty output');
+      continue;
+    }
+    return out;
+  }
+  throw lastError || new Error('No PowerShell executable found');
 }
 
 export function protectSecret(secret, env = process.env) {

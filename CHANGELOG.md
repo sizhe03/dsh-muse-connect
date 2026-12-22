@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1
+
+- Prefer PowerShell 7 for Windows DPAPI operations and fall back to Windows PowerShell when unavailable. Retry alternate executables after startup or output failures so account protection does not depend on one intermittently stalled host process.
+
 ## 0.2.0
 
 - 默认使用结构化工具调用方式。Muse 每步返回一个计划或答案，DSH 负责审批与执行。原生设备调用保留为显式兼容选项，超时且未收到请求时会明确报错。两种方式不自动互相重试。
