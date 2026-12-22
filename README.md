@@ -109,20 +109,20 @@ DSH 官方安装包目前不预置第三方索引。添加后，Discover 会显�
 
 ### 需要稳定调用本地工具时
 
-如果 Muse 只回复“正在调用”或报 `node_invoke_timeout`，先核对 DSH 工具记录及已生成的文件。需要继续使用本地工具时，可在启动 DSH 的 PowerShell 中启用结构化兼容模式。请先关闭对应 profile 的旧 DSH 进程，保留本地桥。
+如果 Muse 只回复“正在调用”或报 `node_invoke_timeout`，先核对 DSH 工具记录及已生成的文件。0.2.0 默认使用结构化兼容模式。请先关闭对应 profile 的旧 DSH 进程，保留本地桥。
 
 ```powershell
 $env:MUSE_CONNECT_TOOL_TRANSPORT = 'structured'
 dsh --profile muse-connect
 ```
 
-也可在现有 `provider.json` 添加 `"toolTransport": "structured"` 并重启 DSH。环境变量优先，改为 `native` 可恢复默认。打开「设置 → Muse Connect」查看当前工具调用方式。
+也可在现有 `provider.json` 添加 `"toolTransport": "structured"` 并重启 DSH。环境变量优先，显式改为 `native` 可恢复原生设备模式。打开「设置 → Muse Connect」查看当前工具调用方式。
 
 兼容模式下，每个步骤用独立编号。插件只处理本轮成功结束后返回的完整结构化回复，核对步骤编号、工具名、必填参数及基本类型。DSH 继续负责最终参数校验、权限审批和执行。请保留审批，逐次核对请求。步骤编号用于关联请求，不能阻止恶意提示诱导模型提出操作。
 
 每次工具调用后会将 DSH 提供的历史和结果摘要发给 Muse，启动下一次模型请求。长结果受历史预算限制。启用工具时会等待完整回复，耗时和额度消耗可能增加。此模式不注册设备，不产生设备网关回执，也不下载 Muse 生成的媒体。工具执行情况请查看 DSH 工具卡片。两种模式不会自动切换或重发失败任务。
 
-### 原生设备模式（默认）
+### 原生设备模式（兼容选项）
 
 使用 0.2.0 的插件和配套桥。每轮的设备名和编号带有相同的随机后缀。新页面注册后，桥在发送任务前会跨越启动阶段检查心跳，默认至少观察 16 秒。连接切换时会重新注册并确认心跳，超过注册预算则在发送前报错。正常运行时每隔约 4 秒发送心跳，工具结果优先提交。
 
@@ -322,7 +322,7 @@ dsh plugin --profile muse-connect add dsh-muse-connect@0.2.0
 | `provider` | `muse` | DSH provider 路由 |
 | `displayName` | `Muse（个人版）` | 设置页显示名 |
 | `nodeId` | `dsh-muse-connect` | 每轮附加随机后缀，和设备显示名对应 |
-| `toolTransport` / `MUSE_CONNECT_TOOL_TRANSPORT` | `native` | 可设为 `structured` 启用结构化兼容模式，重启 DSH 生效 |
+| `toolTransport` / `MUSE_CONNECT_TOOL_TRANSPORT` | `structured` | 可显式设为 `native` 使用原生设备模式，重启 DSH 生效 |
 | `nodeDisplayName` | `DSH Muse Connect` | Muse 设备列表中显示名 |
 | `receiptTimeoutMs` | `45000` | 每个工具结果等待网关确认的独立时限 |
 | `cancelTimeoutMs` | `50000` | 立即发起取消，最多等待 50 秒确认。桥端默认最多等待 45 秒清理回合，收到回执即返回 |

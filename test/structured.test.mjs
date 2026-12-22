@@ -19,11 +19,11 @@ const call = (id, args = {nonce:'123'}) => JSON.stringify(['call',id,'probe',arg
 const finish = (raw,status='completed') => new Response(sse('final_text',{text:raw})+sse('done',{status}));
 const idOf = body => JSON.parse(body).prompt.match(/\["call","([0-9a-f-]+)"/)[1];
 const user = {role:'user',content:'probe 123'};
-test('transport is opt-in, honors explicit overrides and is visible in settings',async t=>{
+test('structured transport is the default, honors explicit overrides and is visible in settings',async t=>{
   const home=mkdtempSync(join(tmpdir(),'muse-transport-'));
   t.after(()=>rmSync(home,{recursive:true,force:true}));
   const env={MUSE_CONNECT_HOME:home,MUSE_CONNECT_BRIDGE_KEY:'test'};
-  assert.equal(loadConfig(env).toolTransport,'native');
+  assert.equal(loadConfig(env).toolTransport,'structured');
   writeFileSync(join(home,'provider.json'),JSON.stringify({toolTransport:'structured'}));
   const service=new SetupService(loadConfig(env),{status:async()=>({running:false,healthy:false})});
   assert.equal((await service.inspect()).toolTransport,'structured');
