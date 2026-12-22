@@ -4,7 +4,9 @@
   "description": "Use a signed-in personal Muse account as a model provider in DeepSeek Harness, with DSH executing its own tools through a local Muse bridge.",
   "author": "sizhe03",
   "license": "MIT",
-  "os": ["win32"],
+  "os": [
+    "win32"
+  ],
   "repository": {
     "type": "git",
     "url": "git+https://github.com/sizhe03/dsh-muse-connect.git"
@@ -22,7 +24,7 @@
     "./cordis.patch.yml": "./cordis.patch.yml"
   },
   "bin": {
-    "dsh-muse-connect": "./run.mjs"
+    "dsh-muse-connect": "run.mjs"
   },
   "dsh": {
     "bundle": {
