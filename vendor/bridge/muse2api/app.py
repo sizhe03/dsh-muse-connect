@@ -2790,6 +2790,13 @@ async def test_account(aid: str, _=Depends(auth)):
                                          acc.get("cookies_exp"), account_id=aid)
                     if quota.get("found"):
                         quota["checked_at"] = int(time.time())
+                        previous = acc.get("quota") or {}
+                        before, after = previous.get("weekly_used_pct"), quota.get("weekly_used_pct")
+                        if (quota.get("weekly_reset") and previous.get("weekly_reset") == quota["weekly_reset"]
+                                and previous.get("checked_at") and 0 < quota["checked_at"] - previous["checked_at"] < 604800
+                                and isinstance(before, (int, float)) and isinstance(after, (int, float))
+                                and 0 <= before <= after <= 100):
+                            quota["weekly_delta"] = round(after - before, 4)
                         store.update_account(aid, quota=quota)
                     else:
                         quota_error = "额度面板未读到有效数据；旧缓存未覆盖"

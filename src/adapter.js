@@ -1,5 +1,7 @@
+import { randomUUID } from 'node:crypto';
+import { imageTarget, readImages } from './images.js';
 import { readCatalog } from './catalog.js';
-import { buildMusePrompt, textOf } from './prompt.js';
+import { buildMusePrompt, textOf, userRequest } from './prompt.js';
 import { toolsToCommands, decodeToolArguments, fitToolBudget, toolCatalogForPrompt } from './tool-schema.js';
 import { MuseTurn } from './turn.js';
 
@@ -9,8 +11,9 @@ function modelName(displayName, model) {
   return `${displayName} · ${model.display_name || model.id}`;
 }
 
-export function createMuseAdapter(config, { debug = (...args) => { if (process.env.MUSE_CONNECT_DEBUG === '1') console.error('[dsh-muse-connect]', ...args); } } = {}) {
+export function createMuseAdapter(config, { resolveAttachments, debug = (...args) => { if (process.env.MUSE_CONNECT_DEBUG === '1') console.error('[dsh-muse-connect]', ...args); } } = {}) {
   const turns = new Map();
+  const reading = new Map();
   async function resolveModel(provider, model) {
     let info = null;
     try { info = (await readCatalog(config)).models.find(m => m.id === model) || null; } catch (error) { debug('catalog_unavailable', String(error?.message || error).slice(0, 120)); }
@@ -18,7 +21,7 @@ export function createMuseAdapter(config, { debug = (...args) => { if (process.e
     if (!info) info = FALLBACK_MODEL;
     return {
       provider, id: model || info.id, name: modelName(config.displayName, info),
-      inputModalities: ['text'], context: { contextWindow: Number(info.context_window_tokens) || 350000 }, defaultMaxTokens: 32768,
+      inputModalities: resolveAttachments ? ['text', 'image'] : ['text'], context: { contextWindow: Number(info.context_window_tokens) || 350000 }, defaultMaxTokens: 32768,
     };
   }
 
@@ -52,18 +55,34 @@ export function createMuseAdapter(config, { debug = (...args) => { if (process.e
     if (opts?.purpose) { yield* streamAux(opts); return; }
     const key = opts?.sessionId || opts?.session?.id || 'default';
     let state = turns.get(key);
+    const messages = Array.isArray(opts?.messages) ? opts.messages : [];
+    if (reading.has(key) || (state && !messages.some(m => m?.role === 'tool' && state.turn.pending.has(m.toolCallId))))
+      throw new Error('同一会话已有请求正在执行');
+    const latest = messages.findLast(m => userRequest(m) || m?.role === 'assistant' || m?.role === 'tool');
+    const content = !state && latest?.role === 'user' && latest.content;
+    const blocks = Array.isArray(content) ? content.filter(b => b?.type === 'image') : [];
+    let images = [];
+    if (blocks.length) {
+      const pending = new AbortController();
+      reading.set(key, pending);
+      try {
+        const signal = opts.signal ? AbortSignal.any([opts.signal, pending.signal]) : pending.signal;
+        images = await readImages(blocks, resolveAttachments?.(), signal);
+        signal.throwIfAborted();
+      } finally { reading.delete(key); }
+    }
     const makeState = (input, recoveryNote = '') => {
       const tools = Array.isArray(input?.tools) ? input.tools : [];
       const timed = tools.filter(t => t && t.name && Number.isFinite(Number(t.timeoutMs))).map(t => `${t.name}=${Number(t.timeoutMs)}`);
       if (timed.length) debug('tool_budgets', { configured: config.toolTimeoutMs, tools: timed.join(',') });
       const { commands, entries } = toolsToCommands(tools, { timeoutMs: config.toolTimeoutMs });
       const hasTools = Object.keys(commands).length > 0;
-      const nodeId = config.nodeId + '-' + Date.now().toString(36);
+      const nodeId = config.nodeId + '-' + randomUUID();
       let prompt = buildMusePrompt(input, { nodeId, nodeDisplayName: config.nodeDisplayName, toolCatalog: hasTools ? toolCatalogForPrompt(tools) : '', maxHistoryChars: config.maxHistoryChars, maxSystemChars: config.maxSystemChars });
       if (recoveryNote) prompt += `\n\n--- Recovery note ---\n${recoveryNote}`;
       const node = hasTools ? { node_id: nodeId, display_name: config.nodeDisplayName, platform: 'windows', commands_v2: commands } : null;
       const requested = input?.model && input.model !== 'muse' && input.model !== 'auto' ? input.model : null;
-      return { turn: new MuseTurn(config, { prompt, node, model: requested, debug }), entries, recoveries: 0 };
+      return { turn: new MuseTurn(config, { prompt, images, node, model: requested, debug }), entries, recoveries: 0 };
     };
     if (!state) {
       state = makeState(opts);
@@ -74,7 +93,6 @@ export function createMuseAdapter(config, { debug = (...args) => { if (process.e
     state.turn.bindSignal(opts?.signal, forget);
 
     // Deliver DSH tool results to the pending Muse device invocations.
-    const messages = Array.isArray(opts?.messages) ? opts.messages : [];
     for (const msg of messages) {
       if (msg?.role !== 'tool' || !state.turn.pending.has(msg.toolCallId)) continue;
       const invocation = state.turn.pending.get(msg.toolCallId);
@@ -133,7 +151,7 @@ export function createMuseAdapter(config, { debug = (...args) => { if (process.e
           const canRecover = !state.turn.streamText && turns.get(key) === state && info.code === 'MUSE_IDLE_TIMEOUT' && info.phase === 'idle'
             && info.nodeWarnings > 0 && info.confirmed
             && info.pending === 0 && info.receipts === 0 && info.toolCalls === 0
-            && state.recoveries < 1;
+            && !state.turn.hasImages && state.recoveries < 1;
           if (canRecover) {
             debug('idle_recovery_start', { nodeWarnings: info.nodeWarnings, recovery: state.recoveries + 1 });
             const next = makeState(opts, 'The previous Muse attempt was cancelled after an idle timeout following a transient device-node warning. No tool call was accepted. Continue the current user request from scratch.');
@@ -182,15 +200,12 @@ export function createMuseAdapter(config, { debug = (...args) => { if (process.e
     // Mirror LlmAdapter defaults. DSH queries pricing during text-only model switches.
     imageRequestPricing() { return undefined; },
     imageRequestTarget(_provider, _model, image) {
-      return {
-        width: image.width, height: image.height,
-        maxImageBytes: image.bytes, imageTargetBytes: image.bytes,
-      };
+      return imageTarget(image);
     },
     async listModels(provider) {
       let catalog;
       try { catalog = await readCatalog(config); } catch { catalog = { models: [FALLBACK_MODEL] }; }
-      return catalog.models.map(m => ({ provider, id: m.id, name: modelName(config.displayName, m), description: `个人版 Muse 账号模型（网关标识 ${m.id}）`, inputModalities: ['text'] }));
+      return catalog.models.map(m => ({ provider, id: m.id, name: modelName(config.displayName, m), description: `个人版 Muse 账号模型（网关标识 ${m.id}）`, inputModalities: resolveAttachments ? ['text', 'image'] : ['text'] }));
     },
     resolveModel,
     async prepareCall(provider, model) {
@@ -199,6 +214,7 @@ export function createMuseAdapter(config, { debug = (...args) => { if (process.e
     },
     stream,
     async close() {
+      for (const pending of reading.values()) pending.abort();
       const active = [...turns.values()];
       turns.clear();
       await Promise.all(active.map(state => state.turn.cancel()));

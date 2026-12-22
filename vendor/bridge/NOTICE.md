@@ -8,6 +8,7 @@
 - 固定提交：`3db24a118e619b203bf1b18a8fbe27ef19170325`
 - 许可证：MIT，原始文本见 `muse2api/LICENSE`。
 - 本快照包含本机兼容补丁：
+  - 0.2.0 增加受限的内联图片输入、按线程隔离的回合计时、按账号记录的用量摘要及周额度变化。
   - 0.2.0 的临时升级进程只检查本地账号和接口，跳过浏览器预热与定期保活。
   - 本地修订在 DSH 托管模式下禁用跨域授权，禁止独立轮换桥密钥，缺少密钥时拒绝请求。独立启动时默认不授权跨域，可通过 MUSE2API_CORS_ORIGINS 指定来源。
   - Alpha.16 在 `pi_native.py` 中区分周期注册与心跳错误，优先处理已排队工具结果，首次注册超时在发出提示词前结束。
@@ -18,9 +19,9 @@
   - `engine.py` 适配 `MuseTimeoutError`、`first_token_timeout`、`idle_timeout` 与 `activity_fn`，让设备调用事件为首字节等待续期。
   - `pi_native.py` 在首次 `node.register` 成功后立即记录心跳窗口，避免 `pump()` 在同一连接上立刻重复注册（DSH Web 长连接下会触发 `node re-register` 警告并导致工具节点不可用）。
 - SHA-256：
-  - `app.py`：`4EFB61107369C864DCD42FE97859E62D8311BB094CCAB3F30137BDF12B5A2999`
+  - `app.py`：`282ED08F9518BC6A7FAAF244347BDE3D25D7FDB1B2CE85017967CEFF21D3FBE7`
   - `config.py`：`12E317881439923A6A010D2F0C06EF0CED18FAF7E2890A9030801F523942DF59`
-  - `engine.py`：`CE0330D2FD37DF268098732D9B3C7BE9E837408D7DB143D241682D23EA84F893`
+  - `engine.py`：`2ED4FDC1D9ACD148D167D2540CBD9A6FC8987870A348D572923E3D0FC30AEBCB`
 
 ## pi-muse pi-native 集成
 
@@ -29,7 +30,7 @@
 - 许可证：MIT，文本见 `PI-MUSE-LICENSE.txt`。
 - 复制文件：上游 `backend/pi_native.py`、`backend/pi_host.py`，位于 `muse2api/` 下供桥加载。
 - SHA-256：
-  - `pi_native.py`：`E5B5D19D749DC078C2431A6ACC004B7E016FE12A8E7D0AABAB85962C00BF5AF9`
+  - `pi_native.py`：`DD1CB09468D08F39AA2C78088CEF70579209E04312B755ED1FE77EA82B86E42A`
   - `pi_host.py`：`B8028171BA36EA97CBC2C999727E165F5D83A9F567885FE3B57D33695C2E1A32`
 
   - 本地新增 pi_media.py，SHA-256 为 33230370010926EB6B1925D472FD52B0413BB144FF3C8B4ECDF6CA08DFFDF36B

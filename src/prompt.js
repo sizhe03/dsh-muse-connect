@@ -1,5 +1,10 @@
 // Build the prompt sent to the personal Muse agent for one DSH model turn.
 
+// DSH also labels injected context as role=user. Use source metadata, never prompt text.
+export function userRequest(m) {
+  return m?.role === 'user' && (!m.source?.kind || m.source.kind === 'user');
+}
+
 export function textOf(content) {
   if (typeof content === 'string') return content;
   if (Array.isArray(content)) {
@@ -32,7 +37,7 @@ function historyOf(messages, currentIndex, budget, includeTools) {
     const after = i > currentIndex && currentIndex >= 0 ? 'During current task / ' : '';
     if (m.role === 'assistant' || m.role === 'user') {
       const text = textOf(m.content).trim();
-      if (text) rows.push([after + (m.role === 'assistant' ? 'Assistant' : 'User'), text]);
+      if (text) rows.push([after + (m.role === 'assistant' ? 'Assistant' : userRequest(m) ? 'User' : 'DSH context'), text]);
       if (includeTools && m.role === 'assistant' && Array.isArray(m.content)) {
         for (const block of m.content) {
           if (block?.type !== 'tool-call' || !block.id) continue;
@@ -72,8 +77,8 @@ export function buildMusePrompt(opts, cfg) {
       if (t) systems.push(t);
     }
   }
-  const lastUser = messages.findLastIndex(m => m?.role === 'user' && textOf(m.content).trim());
-  const current = lastUser >= 0 ? textOf(messages[lastUser].content).trim() : 'Continue the task.';
+  const lastUser = messages.findLastIndex(m => userRequest(m) && (textOf(m.content).trim() || (Array.isArray(m.content) && m.content.some(b => b?.type === 'image'))));
+  const current = lastUser >= 0 ? textOf(messages[lastUser].content).trim() || 'Describe the attached image(s).' : 'Continue the task.';
   const system = excerpt(systems.join('\n\n'), cfg.maxSystemChars ?? 16000);
   const history = historyOf(messages, lastUser, cfg.maxHistoryChars ?? 24000, !opts?.purpose);
   const hasTools = Boolean(cfg.toolCatalog);

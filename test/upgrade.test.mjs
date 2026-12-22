@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { upgradeBridge } from '../src/upgrade.js';
+import { recoverBridge, upgradeBridge } from '../src/upgrade.js';
 
 const version = '0.2.0';
 const windows = { skip: process.platform !== 'win32' };
@@ -105,4 +105,42 @@ test('a second upgrade leaves the existing lock and bridge intact', windows, asy
   await assert.rejects(f.run(), /升级锁/);
   assert.equal(read(lock), 'another upgrader');
   assert.deepEqual(f.calls, []);
+});
+
+test('recover refuses a live owner, clears a stale lock and is idempotent', windows, async t => {
+  const f = fixture(t), lock = join(f.cfg.home, 'bridge-upgrade.lock');
+  writeFileSync(lock, String(process.pid));
+  await assert.rejects(recoverBridge(f.cfg), /升级锁/);
+  writeFileSync(lock, '2147483646');
+  assert.equal((await recoverBridge(f.cfg)).action, 'stale_lock_removed');
+  assert.equal((await recoverBridge(f.cfg)).action, 'none');
+  f.unchanged();
+});
+
+for (const phase of ['manifest', 'provider', 'external']) test('recover after interruption at ' + phase, windows, async t => {
+  const f = fixture(t);
+  const journal = join(f.cfg.home, 'bridge-upgrade.json');
+  const original = read(f.cfg.file);
+  let saved;
+  f.ops.atomicWrite = (path, data) => {
+    saved = JSON.parse(read(journal));
+    writeFileSync(path, data);
+  };
+  const result = await f.run();
+  const committed = phase === 'provider';
+  if (!committed) writeFileSync(f.cfg.file, phase === 'external' ? original + ' ' : original);
+  writeFileSync(journal, JSON.stringify({...saved, pid:2147483646}));
+  const cfg = {...f.cfg, backendDir:committed ? result.backendDir : f.cfg.backendDir};
+  f.ops.bridgeUpgradeCheck = async () => ({running:false, ready:true});
+  const recover = () => recoverBridge(cfg, {ops:f.ops});
+  if (phase === 'external') {
+    await assert.rejects(recover(), /已被修改/);
+    assert.ok(existsSync(journal));
+    assert.equal(read(f.cfg.file), original + ' ');
+    return;
+  }
+  assert.equal((await recover()).action, committed ? 'kept_new' : 'kept_old');
+  assert.ok(!existsSync(journal));
+  assert.equal(f.calls.at(-1), committed ? 'start-final' : 'start-old');
+  if (!committed) f.unchanged();
 });

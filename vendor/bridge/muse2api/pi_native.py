@@ -36,6 +36,43 @@ from fastapi.responses import JSONResponse, StreamingResponse
 
 from pi_host import Registry, ThreadHost, sse_from_host, start_or_busy
 from pi_media import finish_reply
+from engine import _sniff_mime
+import base64
+
+
+def validate_images(images):
+    if not isinstance(images, list) or not 1 <= len(images) <= 4:
+        raise HTTPException(400, "expected 1-4 image attachments")
+    total = 0
+    for image in images:
+        if not isinstance(image, str) or len(image) > 11184850:
+            raise HTTPException(400, "invalid image size")
+        header, _, payload = image.partition(",")
+        if header not in ("data:image/png;base64", "data:image/jpeg;base64",
+                          "data:image/gif;base64", "data:image/webp;base64"):
+            raise HTTPException(400, "expected an inline image")
+        try:
+            raw = base64.b64decode(payload, validate=True)
+        except ValueError:
+            raise HTTPException(400, "invalid image data") from None
+        total += len(raw)
+        if len(raw) > 8 * 1024**2 or total > 20 * 1024**2 or _sniff_mime(raw) != header[5:-7]:
+            raise HTTPException(400, "invalid image type or size")
+
+
+def assistant_usage(events, sid):
+    # Only accept counters attached to a single assistant response in this turn.
+    replies = [e.get("payload") or {} for e in events if e.get("event_name") == "message.assistant"
+               and (e.get("payload") or {}).get("session_id", sid) == sid]
+    if len(replies) != 1:
+        return {}
+    usage = replies[0].get("usage")
+    if not isinstance(usage, dict):
+        return {}
+    return {key: usage[key] for key in ("input_tokens", "output_tokens", "total_tokens", "credits_used")
+            if type(usage.get(key)) in (float, int) and 0 <= usage[key] <= 10**12
+            and (key == "credits_used" or isinstance(usage[key], int))}
+
 
 HOSTS_REG: dict = {}
 
@@ -102,11 +139,13 @@ def session_status(page, sid: str, timeout: float = 10) -> dict:
     return {"status": r.get("status"), "updated_at_ms": r.get("updated_at_ms"), "snippet": r.get("snippet")}
 
 
-def reply_after_last_user(page, sid: str, *, host=None, output_dir=None) -> str | None:
+def reply_after_last_user(page, sid: str, *, host=None, output_dir=None, usage=None) -> str | None:
     h = gw_call(page, "chat.history", {"session_id": sid}) or {}
     allev = h.get("chat_events") or []
     last_user = max((i for i, e in enumerate(allev) if e.get("event_name") == "message.user"), default=-1)
     current = allev[last_user + 1:] if last_user >= 0 else []
+    if usage is not None:
+        usage.update(assistant_usage(current, sid))
     return finish_reply(current, sid, host, output_dir, lambda req: gw_call(page, "fs.read", req))
 
 
@@ -549,6 +588,7 @@ def register(app, g):
             self.state = {"goal_seen": False, "goal_done": False, "last_ev": time.time(), "events": 0,
                           "bytes": 0, "last_invoke": None, "last_result": None}
             self.t_turn = time.time()
+            self.usage = {}
             self.page_lock = threading.RLock()
 
         def open(self, host):
@@ -683,12 +723,16 @@ def register(app, g):
             if host.stop_stream.is_set():
                 host.last_status = "cancelled"
                 return
-            engine.first_token_timeout = self.TO["first_byte"]
-            engine.idle_timeout = self.TO["idle"]
-            engine.activity_fn = (lambda: self.state["last_ev"]) if self.node else None
+            refs = self.body.pop("images", None)
+            self.usage = {"at": int(self.t_turn), "input_chars": len(prompt), "images": len(refs or [])}
+            local = engine._ensure_local()
+            local.first_token_timeout = self.TO["first_byte"]
+            local.idle_timeout = self.TO["idle"]
+            local.activity_fn = (lambda: self.state["last_ev"]) if self.node else None
             try:
                 for chunk in engine.chat_stream(self.cookies, prompt, self.exp, int(self.TO["turn"]),
-                                                account_id=self.acc["id"], stop_event=host.stop_stream):
+                                                account_id=self.acc["id"], stop_event=host.stop_stream,
+                                                reference_images=refs):
                     self.state["bytes"] += len(chunk.encode())
                     yield chunk
             finally:
@@ -727,8 +771,8 @@ def register(app, g):
         def reply(self, host, sid):
             # State queries and auxiliary prompts must not write files.
             if not self.node or host.last_status != "completed" or host.cancel_req.is_set():
-                return reply_after_last_user(self.page, sid)
-            return reply_after_last_user(self.page, sid, host=host,
+                return reply_after_last_user(self.page, sid, usage=self.usage)
+            return reply_after_last_user(self.page, sid, host=host, usage=self.usage,
                                          output_dir=os.environ.get("MUSE_CONNECT_OUTPUT_DIR") or CFG.media_dir)
 
         def after_turn(self, host):
@@ -738,6 +782,15 @@ def register(app, g):
                 except Exception:
                     pass
                 self.prev_model = None
+            if "at" in self.usage:
+                self.usage.update(status=host.last_status, output_bytes=self.state["bytes"],
+                                  duration_ms=max(0, round((time.time() - self.t_turn) * 1000)))
+                account = store.get_account(self.acc["id"])
+                if account:
+                    recent = list(account.get("recent_turns") or [])[-19:]
+                    store.update_account(self.acc["id"], recent_turns=recent + [self.usage],
+                                         last_used=self.usage["at"], use_count=(account.get("use_count") or 0) + 1)
+                self.usage = {}
             store.mark(self.acc["id"], True, "")
             try:
                 sync_cookies(self.acc["id"])
@@ -773,7 +826,7 @@ def register(app, g):
                     engine.page = None; engine.current_context_id = None; engine.current_acc_id = None
                 except Exception:
                     pass
-                engine.first_token_timeout = 40.0; engine.idle_timeout = 0; engine.activity_fn = None
+                engine._ensure_local().activity_fn = None
             if getattr(self, "gen_held", False):
                 self.gen_held = False; GEN_LOCK.release()
 
@@ -781,8 +834,18 @@ def register(app, g):
             if getattr(self, "pool_held", False):
                 self.pool_held = False; POOL.release(self.acc["id"])
 
+    @app.post("/pi/v1/turn/images")
+    def pi_image_turn(body: dict = Body(...), _=Depends(auth)):
+        if "images" not in body:
+            raise HTTPException(400, "missing images")
+        return pi_turn(body, _)
+
     @app.post("/pi/v1/turn")
     def pi_turn(body: dict = Body(...), _=Depends(auth)):
+        if "images" in body:
+            if body.get("session_id"):
+                raise HTTPException(400, "images require a new turn")
+            validate_images(body["images"])
         prompt = (body.get("prompt") or "").strip()
         if not prompt:
             raise HTTPException(400, "prompt is empty")
@@ -793,7 +856,9 @@ def register(app, g):
         # candidate accounts: in-memory snapshot (no file I/O); the actual pick happens inside reserve()
         pref = getattr(engine, "current_acc_id", None)
         cands = [a for a in list(store.accounts) if a.get("enabled", True) and a.get("cookies")]
-        cands.sort(key=lambda a: a["id"] != pref)
+        with POOL.cond:
+            busy = set(POOL.busy_accounts)
+        cands.sort(key=lambda a: (a.get("ok") is False, a["id"] in busy, a["id"] != pref))
         if not cands:
             raise HTTPException(400, "no Muse account imported in muse2api")
         kind, h = start_or_busy(REG, session_id, client_id, prompt, tid,

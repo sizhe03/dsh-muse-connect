@@ -111,6 +111,19 @@ window.__ModuleLoader__.load({
                 const confirming = confirmId === a.id;
                 const danger = { ...btn(false, Boolean(busy)), border: '1px solid rgba(196,60,60,.45)', color: '#c43c3c' };
                 const q = a.quota;
+                const cn = t === zh;
+                const usage = r => [
+                  new Date(r.at * 1000).toLocaleString(),
+                  cn ? ({completed:'完成', interrupted:'中断', cancelled:'取消', failed:'失败'}[r.status] || '未知') : r.status,
+                  r.duration_ms != null ? (r.duration_ms / 1000).toFixed(1) + ' s' : null,
+                  r.input_chars != null ? (cn ? '输入字符 ' : 'Input chars ') + r.input_chars : null,
+                  r.images ? (cn ? '图片 ' : 'Images ') + r.images : null,
+                  r.output_bytes != null ? (cn ? '流式输出 ' : 'Stream ') + r.output_bytes + ' B' : null,
+                  r.input_tokens != null ? (cn ? '输入词元 ' : 'Input tokens ') + r.input_tokens : null,
+                  r.output_tokens != null ? (cn ? '输出词元 ' : 'Output tokens ') + r.output_tokens : null,
+                  r.total_tokens != null ? (cn ? '总词元 ' : 'Tokens ') + r.total_tokens : null,
+                  r.credits_used != null ? (cn ? '消耗额度 ' : 'Credits ') + r.credits_used : (cn ? '单次扣费未提供' : 'Charge unavailable'),
+                ].filter(Boolean).join(' · ');
                 const quotaLine1 = q ? [q.plan, q.weeklyUsedPct != null ? `${t.weeklyUsed} ${q.weeklyUsedPct}%` : null, q.weeklyReset ? `${t.reset} ${q.weeklyReset}` : null].filter(Boolean).join(' · ') : '';
                 const quotaLine2 = q ? [q.extraUsedPct != null || q.extraLeft ? t.extraQuota : null, q.extraUsedPct != null ? `${t.extraUsed} ${q.extraUsedPct}%` : null, q.extraLeft ? `${t.left} ${q.extraLeft}` : null, q.extraExpires === 'never' ? t.neverExpires : null].filter(Boolean).join(' · ') : '';
                 return h('div', { key: a.id, style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, fontSize: 13 } },
@@ -121,6 +134,11 @@ window.__ModuleLoader__.load({
                       h('span', { style: { color: healthy ? '#1a9b62' : '#c43c3c', fontSize: 12 } }, label),
                       h('span', { style: { color: colors.muted, fontSize: 12 } }, `${t.used} ${a.useCount}`),
                     ),
+                    a.recentTurns?.length ? h('details', { style: { color: colors.muted, fontSize: 12, paddingLeft: 16, lineHeight: 1.65 } },
+                      h('summary', { style: { cursor: 'pointer' } }, (cn ? '最近回合 ' : 'Recent turns ') + a.recentTurns.length),
+                      ...a.recentTurns.map((r, i) => h('div', { key: i }, usage(r)))) : null,
+                    q?.weeklyDelta != null ? h('div', { style: { color: colors.muted, fontSize: 12, paddingLeft: 16 } },
+                      cn ? '两次检测间周用量增加 ' + q.weeklyDelta + ' 个百分点' : 'Weekly usage since last check +' + q.weeklyDelta + ' pp') : null,
                     quotaLine1 ? h('div', { style: { color: colors.muted, fontSize: 12, lineHeight: 1.5, paddingLeft: 16 } }, quotaLine1) : null,
                     q?.checkedAt ? h('div', { style: { color: colors.muted, fontSize: 12, paddingLeft: 16 } }, t.checked + ' ' + new Date(q.checkedAt * 1000).toLocaleString()) : null,
                     quotaLine2 ? h('div', { style: { color: colors.muted, fontSize: 12, lineHeight: 1.5, paddingLeft: 16 } }, quotaLine2) : null,

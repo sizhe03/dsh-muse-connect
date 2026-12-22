@@ -175,8 +175,8 @@ export async function startBridge(cfg, { waitMs = 25000, onSpawn } = {}) {
   } finally { closeSync(fd); }
   if (!child.pid) throw new Error('bridge process did not start');
   child.unref();
+  writeFileSync(pidFile, `${child.pid}\n`, { mode: 0o600, flush: true });
   onSpawn?.(child.pid);
-  writeFileSync(pidFile, `${child.pid}\n`, { mode: 0o600 });
   const deadline = Date.now() + waitMs;
   let health = { ok: false };
   while (Date.now() < deadline) {
@@ -198,7 +198,7 @@ export function stopBridge(cfg, { expectedPid } = {}) {
     // Only terminate the process tree we created: verify its command line before taskkill.
     const ps = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `(Get-CimInstance Win32_Process -Filter "ProcessId=${pid}").CommandLine`], { encoding: 'utf8', windowsHide: true, timeout: 15000 });
     const cmd = String(ps.stdout || '');
-    if (!/uvicorn/i.test(cmd) || !/app:app/i.test(cmd)) {
+    if (!/uvicorn/i.test(cmd) || !/app:app/i.test(cmd) || (expectedPid && !new RegExp('--port\\s+' + (new URL(cfg.baseUrl).port || 80) + '(?:\\s|$)').test(cmd))) {
       throw new Error(`pid ${pid} does not look like the Muse bridge; refusing to stop it`);
     }
     spawnSync('taskkill.exe', ['/PID', String(pid), '/T', '/F'], { encoding: 'utf8', windowsHide: true, timeout: 20000 });
@@ -223,9 +223,17 @@ export async function bridgeStatus(cfg) {
   };
 }
 
-export async function bridgeUpgradeCheck(cfg, targetVersion) {
+export async function bridgeUpgradeCheck(cfg, targetVersion, { recovering = false } = {}) {
   const status = await bridgeStatus(cfg);
   const reasons = [];
+  const lock = join(cfg.home, 'bridge-upgrade.lock');
+  let owner = null;
+  try { owner = Number(readFileSync(lock, 'utf8')); }
+  catch (e) { if (e.code !== 'ENOENT') throw e; }
+  const active = Number.isSafeInteger(owner) && owner > 0 && pidAlive(owner);
+  if (active && owner !== process.pid) reasons.push('upgrade_in_progress');
+  const recoveryRequired = !recovering && !active && (owner !== null || existsSync(join(cfg.home, 'bridge-upgrade.json')));
+  if (recoveryRequired) reasons.push('upgrade_recovery_required');
   let hosts = [];
   let browserRunning = null;
   if (!cfg.backendDir || !existsSync(join(cfg.backendDir, 'app.py'))) reasons.push('backend_missing');
@@ -255,7 +263,7 @@ export async function bridgeUpgradeCheck(cfg, targetVersion) {
   if (hosts.length) reasons.push('active_turns');
   if (status.accountFile && status.accountFileFormat === 'invalid') reasons.push('account_file_invalid');
   return {
-    targetVersion, currentVersion: status.installedVersion, bridgeVersion: status.bridgeVersion,
+    recoveryRequired, targetVersion, currentVersion: status.installedVersion, bridgeVersion: status.bridgeVersion,
     healthy: status.healthy, running: status.running, pid: status.pid, accounts: status.accounts,
     browserRunning, activeTurns: hosts.length,
     versionMatch: !targetVersion || !status.installedVersion || status.installedVersion === targetVersion,

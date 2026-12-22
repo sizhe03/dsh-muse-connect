@@ -7,7 +7,7 @@ export const inject = ['llm'];
 
 export function apply(ctx) {
   const config = loadConfig();
-  const adapter = createMuseAdapter(config);
+  const adapter = createMuseAdapter(config, { resolveAttachments: () => ctx.get('attachments') });
   const release = ctx.llm.registerAdapter([config.provider], adapter);
   registerSetup(ctx, config);
   ctx.effect(() => () => { release(); adapter.close?.(); }, 'dsh-muse-connect: llm adapter');

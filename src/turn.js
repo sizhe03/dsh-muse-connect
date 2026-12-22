@@ -20,12 +20,14 @@ function bridgeFailure(cause, phase) {
 }
 
 export class MuseTurn {
-  constructor(config, { prompt, node = null, model = null, debug = () => {} }) {
+  constructor(config, { prompt, images = [], node = null, model = null, debug = () => {} }) {
     this.config = config;
     this.budgets = turnBudgets(config);
     this.progressKey = null;
     this.timers = new Map();
     this.prompt = prompt;
+    this.images = images;
+    this.hasImages = images.length > 0;
     this.node = node;
     this.model = model;
     this.debug = (event, fields) => debug(event, fields && JSON.parse(JSON.stringify(fields,
@@ -130,23 +132,26 @@ export class MuseTurn {
     this._arm('queue', queueTimeoutMs);
     (async () => {
       try {
-        const body = { prompt: this.prompt, client_id: this.clientId, first_token_timeout: Math.ceil(idleTimeoutMs / 1000), idle_timeout: Math.ceil(idleTimeoutMs / 1000), timeout: Math.ceil(requestTimeoutMs / 1000), settle_timeout: 20 };
+        const body = { prompt: this.prompt, ...(this.images.length ? { images: this.images } : {}), client_id: this.clientId, first_token_timeout: Math.ceil(idleTimeoutMs / 1000), idle_timeout: Math.ceil(idleTimeoutMs / 1000), timeout: Math.ceil(requestTimeoutMs / 1000), settle_timeout: 20 };
         if (this.node) body.node = this.node;
         if (this.model) body.model = this.model;
         let res = null;
         for (let attempt = 0; ; attempt++) {
           this.submitting = true;
-          res = await fetch(`${this.config.baseUrl}/pi/v1/turn`, {
+          res = await fetch(`${this.config.baseUrl}/pi/v1/turn${this.images.length ? '/images' : ''}`, {
             method: 'POST', headers: this._headers({ 'content-type': 'application/json' }), body: JSON.stringify(body), signal: this.requestController.signal,
           });
           this.submitting = false;
           if (res.ok) {
+            this.images = [];
+            delete body.images;
             this._clearTimers();
             this._arm('turn', requestTimeoutMs);
             this._progress();
             this.turnId = res.headers.get('x-muse-turn-id') || null;
             break;
           }
+          if (this.images.length && res.status === 404) throw new Error('本机桥不支持图片输入，请先执行 bridge upgrade');
           const detail = (await res.text()).slice(0, 400);
           // The bridge holds a released account for a short grace period between threads.
           // account_busy is returned before any prompt is accepted, so waiting and retrying
@@ -193,12 +198,14 @@ export class MuseTurn {
             this.pending.set(ev.requestId, ev);
             this.debug('invoke', { requestId: ev.requestId, command: ev.command, timeoutMs: ev.timeoutMs });
             this._push({ type: 'invoke', ...ev });
-          } else if (type === 'text') {
-            if (typeof data.delta !== 'string' || !data.delta) return;
+          } else if (type === 'text' || type === 'text_done') {
+            const delta = typeof data.delta === 'string' ? data.delta :
+              typeof data.text === 'string' && data.text.startsWith(this.streamText) ? data.text.slice(this.streamText.length) : '';
+            if (!delta) return;
             this._progress();
             if (!this.streamText) this.debug('text_started');
-            this.streamText += data.delta;
-            this._push({ type: 'text', delta: data.delta });
+            this.streamText += delta;
+            this._push({ type: 'text', delta });
           }
           else if (type === 'final_text') { this.historyText = String(data.text || ''); }
           else if (type === 'invoke_ack') {
@@ -251,16 +258,18 @@ export class MuseTurn {
         try {
           while (true) {
             const { value, done } = await reader.read().catch(cause => { throw bridgeFailure(cause, 'stream'); });
-            if (done) break;
-            buffer += decoder.decode(value, { stream: true });
+            buffer += decoder.decode(value, { stream: !done });
+            if (done && buffer) buffer += '\n';
             let i;
-            while ((i = buffer.indexOf('\n')) >= 0) {
-              let line = buffer.slice(0, i); buffer = buffer.slice(i + 1);
-              if (line.endsWith('\r')) line = line.slice(0, -1);
+            while ((i = buffer.search(/[\r\n]/)) >= 0) {
+              if (!done && i === buffer.length - 1 && buffer[i] === '\r') break;
+              const line = buffer.slice(0, i);
+              buffer = buffer.slice(i + (buffer.startsWith('\r\n', i) ? 2 : 1));
               if (line === '') frame();
               else if (line.startsWith('event:')) eventName = line.slice(6).trim();
               else if (line.startsWith('data:')) dataLines.push(line.slice(5).trimStart());
             }
+            if (done) break;
           }
           frame();
         } finally {

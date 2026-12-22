@@ -90,6 +90,7 @@ function summarizeQuota(quota) {
       if (m) { out.extraUsedPct = Number(m[1]); if (m[2]) out.extraLeft = m[2].trim().replace(/^(?:剩余|剩餘|剩余量)\s*/, '').slice(0, 80); break; }
     }
   }
+  if (Number.isFinite(quota.weekly_delta) && quota.weekly_delta >= 0 && quota.weekly_delta <= 100) out.weeklyDelta = quota.weekly_delta;
   if (out.extraUsedPct === null && quota.extra_used_pct != null && Number.isFinite(Number(quota.extra_used_pct))) out.extraUsedPct = Number(quota.extra_used_pct);
   if (!out.extraLeft && typeof quota.extra_left === 'string') out.extraLeft = quota.extra_left.slice(0, 80);
   if (out.extraExpires === null && quota.extra_expires === 'never') out.extraExpires = 'never';
@@ -97,12 +98,20 @@ function summarizeQuota(quota) {
   return out;
 }
 
-function safeAccount(account) {
+export function safeAccount(account) {
+  const recent = Array.isArray(account?.recent_turns) ? account.recent_turns.slice(-20).filter(r => Number.isSafeInteger(r?.at)).map(r => {
+    const safe = { status: ['completed', 'interrupted', 'cancelled', 'failed'].includes(r.status) ? r.status : 'unknown' };
+    for (const key of ['at', 'duration_ms', 'input_chars', 'output_bytes', 'images', 'input_tokens', 'output_tokens', 'total_tokens', 'credits_used']) {
+      if (Number.isFinite(r[key]) && r[key] >= 0 && r[key] <= 1e12) safe[key] = r[key];
+    }
+    return safe;
+  }).reverse() : [];
   return {
     id: String(account?.id || ''), label: String(account?.label || 'Muse').slice(0, 80),
     enabled: account?.enabled !== false, ok: account?.ok === true ? true : account?.ok === false ? false : null,
     useCount: Math.max(0, Number(account?.use_count) || 0), lastUsed: account?.last_used == null || !Number.isFinite(Number(account.last_used)) ? null : Number(account.last_used),
     quota: summarizeQuota(account?.quota),
+    ...(recent.length ? { recentTurns: recent } : {}),
   };
 }
 

@@ -2181,20 +2181,22 @@ class MuseEngine:
 
     def _chat_stream_turn(self, prompt: str, timeout: int, stop_event):
         base_agent, base_text, _ = self._poll_chat()
+        if stop_event is not None and stop_event.is_set():
+            return
         self._send(prompt)
 
         t_sent = time.time()
         deadline = t_sent + timeout
         # pi-native: gateway events / device calls count as liveness so a long tool turn
         # whose visible text arrives later is not cut off by the ordinary 40s first-byte bound.
-        ftt = float(getattr(self, 'first_token_timeout', 40.0))
-        idle = float(getattr(self, 'idle_timeout', 0) or 0) or None
-        activity_fn = getattr(self, 'activity_fn', None)
+        ftt = float(getattr(self._ensure_local(), 'first_token_timeout', 40.0))
+        idle = float(getattr(self._ensure_local(), 'idle_timeout', 0) or 0) or None
+        activity_fn = getattr(self._ensure_local(), 'activity_fn', None)
         def alive_since(t0):
             a = activity_fn() if activity_fn else 0
             return max(t0, a or 0)
         sent, last, stable = "", None, 0
-        got_first = False
+        bubble = None
 
         # 1. 等待助手生成并开始吐字（高频 60ms 采样，捕获到首批增量文字瞬间 yield 出去）
         while True:
@@ -2223,7 +2225,7 @@ class MuseEngine:
                 sent = cur
                 yield delta
                 last = cur
-                got_first = True
+                bubble = cnt
                 break
 
         # 2. 持续捕获增量文本
@@ -2240,6 +2242,12 @@ class MuseEngine:
                 continue
 
             if cur != last:
+                # The same DOM bubble can temporarily shrink during a rerender.
+                # Keep the longest emitted prefix so its return cannot replay text.
+                if cnt == bubble and sent.startswith(cur):
+                    last, stable = cur, 0
+                    continue
+                bubble = cnt
                 delta = cur[len(sent):] if cur.startswith(sent) else cur
                 if delta:
                     sent = cur

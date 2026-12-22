@@ -8,7 +8,7 @@ import { dataHome, loadConfig } from './src/config.js';
 import { protectSecret, unprotectSecret } from './src/dpapi.js';
 import { startBridge, stopBridge, bridgeStatus, bridgeUpgradeCheck, writeBridgeEnv, bridgeEnv } from './src/bridge.js';
 import { installBridge } from './src/installer.js';
-import { upgradeBridge } from './src/upgrade.js';
+import { recoverBridge, upgradeBridge } from './src/upgrade.js';
 
 const [cmd = 'help', ...args] = process.argv.slice(2);
 const flag = name => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
@@ -25,6 +25,7 @@ if (cmd === 'help' || cmd === '--help' || cmd === '-h') {
                  [--chromium <chrome.exe>] [--no-deps] [--start]
   bridge start|stop|status
   bridge check-upgrade
+  bridge recover
   bridge upgrade [--python <base-python.exe>] [--chromium <chrome.exe>]
   bridge env
 
@@ -114,6 +115,8 @@ if (cmd === 'bridge') {
       console.log(JSON.stringify({ ok: true, bridge: cfg.baseUrl, ...(await bridgeStatus(cfg)) }, null, 2));
     } else if (action === 'check-upgrade') {
       console.log(JSON.stringify({ ok: true, ...(await bridgeUpgradeCheck(cfg, version)) }, null, 2));
+    } else if (action === 'recover') {
+      console.log(JSON.stringify(await recoverBridge(cfg), null, 2));
     } else if (action === 'upgrade') {
       const result = await upgradeBridge(cfg, { targetVersion: version, python: flag('--python') || process.env.MUSE_CONNECT_PYTHON || 'python', chromiumPath: flag('--chromium') || '' });
       console.log(JSON.stringify(result, null, 2));
@@ -121,7 +124,7 @@ if (cmd === 'bridge') {
       const env = bridgeEnv(cfg);
       const safe = { ...env, MUSE2API_KEY: '<redacted>' };
       console.log(JSON.stringify(safe, null, 2));
-    } else throw new Error('bridge 子命令：install、start、stop、status、check-upgrade、upgrade、env');
+    } else throw new Error('bridge 子命令：install、start、stop、status、check-upgrade、recover、upgrade、env');
   } catch (error) { console.error('bridge 操作失败：' + String(error?.message || error)); process.exitCode = 1; }
   process.exit(process.exitCode || 0);
 }

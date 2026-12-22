@@ -39,6 +39,83 @@ class BridgeTests(unittest.TestCase):
         self.assertFalse(pool.holders)
         self.assertFalse(slot.locked())
 
+    def test_two_concurrent_turns_have_distinct_account_liveness_and_cancellation(self):
+        bridge.store.accounts.append({"id":"second","cookies":{"fixture":"b"},"enabled":True})
+        turn = next(r.endpoint for r in bridge.app.routes if r.path == "/pi/v1/turn")
+        registry = pi.HOSTS_REG["reg"]
+        entered, release = threading.Barrier(3), threading.Event()
+        hosts = {}
+        def reserve(reg, sid, client, prompt, tid, make, wait_s, accounts):
+            kind, host = reg.reserve(sid, client, prompt, tid, make, accounts)
+            if kind == "account_busy":
+                return kind, host
+            hosts[prompt] = host
+            host.ops.cookies, host.ops.exp = host.ops.acc["cookies"], None
+            try:
+                self.assertEqual(list(host.ops.stream(host, prompt)), [prompt])
+                host.last_status = "cancelled" if host.stop_stream.is_set() else "completed"
+                host.ops.after_turn(host)
+            finally:
+                reg.release(host)
+            return "new", host
+        def chat(cookies, prompt, *args, **kw):
+            entered.wait(5)
+            self.assertTrue(release.wait(5))
+            local = bridge.engine._ensure_local()
+            self.assertEqual(local.first_token_timeout, int(prompt))
+            self.assertEqual(local.idle_timeout, int(prompt)+5)
+            self.assertEqual(local.activity_fn(), hosts[prompt].ops.state["last_ev"])
+            self.assertEqual(kw["stop_event"].is_set(), prompt == "40")
+            yield prompt
+        def run(n):
+            return turn({"prompt":str(n),"node":{"node_id":str(n)},"first_token_timeout":n,"idle_timeout":n+5})
+        with patch.object(pi, "start_or_busy", reserve), patch.object(bridge.engine, "chat_stream", chat), ThreadPoolExecutor(2) as threads:
+            futures = [threads.submit(run, n) for n in (40, 75)]
+            try:
+                entered.wait(5)
+                self.assertEqual(len(registry.accounts), 2)
+                self.assertEqual(run(100).status_code, 503)
+                hosts["40"].stop_stream.set()
+            finally:
+                release.set()
+            for future in futures:
+                self.assertEqual(future.result(8).status_code, 200)
+        self.assertFalse(registry.accounts)
+        for key, host in hosts.items():
+            acc = bridge.store.get_account(host.account_id)
+            self.assertEqual(acc["use_count"], 1)
+            self.assertEqual(acc["recent_turns"][0]["status"], "cancelled" if key == "40" else "completed")
+
+    def test_images_are_inline_bounded_and_checked_before_account_reservation(self):
+        route = next(r.endpoint for r in bridge.app.routes if r.path == "/pi/v1/turn/images")
+        png = "data:image/png;base64,iVBORw0KGgo="
+        pi.validate_images([png])
+        with patch.object(pi, "start_or_busy") as start:
+            for images in ([], [png]*5, ["file:///private"], ["https://invalid/"], [png.replace("png","jpeg")], [png+"!"]):
+                with self.assertRaises(HTTPException):
+                    route({"prompt":"image","images":images})
+            start.assert_not_called()
+
+    def test_rerender_does_not_repeat_the_same_stream_prefix(self):
+        snapshots = [(0, "", False), (1, "你好", True), (1, "你", True), (1, "你好", True)]
+        snapshots += [(1, "你好！", False)] * 12
+        with patch.object(bridge.engine, "_poll_chat", side_effect=snapshots), patch.object(bridge.engine, "_send"), patch("time.sleep"):
+            self.assertEqual(list(bridge.engine._chat_stream_turn("test", 5, threading.Event())), ["你好", "！"])
+
+    def test_explicit_usage_only_for_current_assistant(self):
+        e = {"event_name":"message.assistant","payload":{"session_id":"s","usage":{"credits_used":0.125,"output_tokens":42,"note":"secret","input_tokens":-1}}}
+        self.assertEqual(pi.assistant_usage([e],"s"), {"credits_used":0.125,"output_tokens":42})
+        self.assertEqual(pi.assistant_usage([e,e],"s"), {})
+        self.assertEqual(pi.assistant_usage([e],"other"), {})
+
+    def test_quota_delta_only_for_same_window(self):
+        import time
+        for reset, delta in (("same", 4), ("other", None)):
+            bridge.store.accounts[0]["quota"] = {"checked_at":int(time.time())-60,"weekly_reset":"same","weekly_used_pct":3}
+            with patch.object(bridge.engine,"quota",return_value={"found":True,"weekly_reset":reset,"weekly_used_pct":7}):
+                result = asyncio.run(bridge.test_account(self.aid))
+            self.assertEqual(result["quota"].get("weekly_delta"), delta)
+
     def test_remove_rejects_active_lease_then_forgets_account(self):
         pool.acquire(account_id=self.aid, tag="turn")
         try:
