@@ -315,3 +315,15 @@ node test/pack-check.mjs
 二轮复审要求的桌面 fenced-answer 复测没有作为有效证据记录。一次自动化 UI 尝试未成功创建新会话，误把测试提示送入了已有的“多位歌手歌曲下载与换源”会话，随后已立即停止桌面进程、停止并重启 bridge。该错误不应被当作产品测试结果，也没有继续向桌面发送消息。
 
 桌面插件目录已同步 R2-1 和 R2-2 的 JS 文件。当前 bridge 已恢复健康，账号 1 个，DPAPI 账号可读。审批模块没有恢复官方版本，因为本机无条件 `allowed-once` 是用户明确要求的测试设置，不能擅自改变。
+
+## 13. 二轮复审最终补测
+
+- 新增 bridge `grace=0` 回归用例，确认正常完成后立即进入 closed 并释放账号租约。
+- Node 测试：111 passed / 0 failed。
+- Python bridge regression：43 tests，全部通过。
+- Python bridge timeout integration：通过。
+- pack-check：通过，314135 bytes，44 files。
+- `git diff --check`：通过。
+- 最新代码提交：`4192fd6 Add zero-grace bridge regression coverage`。
+
+桌面 Computer Use 当前只做了读取确认，绑定到实际 DSH 窗口。没有继续向旧会话输入测试内容。之前那次误发已停止，不计入桌面验收证据。
