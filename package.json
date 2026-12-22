@@ -75,7 +75,7 @@
     "dsh": ">=0.3.0-rc.1 <0.4.0-0"
   },
   "scripts": {
-    "test": "node --test test/*.test.mjs",
+    "test": "node --test --test-concurrency=1 test/*.test.mjs",
     "test:offline": "node test/offline-dsh.mjs"
   },
   "peerDependencies": {
