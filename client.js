@@ -8,13 +8,13 @@ window.__ModuleLoader__.load({
     const id = 'dsh-muse-connect';
     const zh = {
       title: 'Muse（个人版）', subtitle: '本地桥与账号', refresh: '刷新状态', start: '启动桥', stop: '停止桥', login: '打开登录窗口', relogin: '重新登录', working: '处理中…', loading: '正在读取状态…',
-      bridge: '本地桥', accounts: '账号', signin: '登录', models: '模型', selected: '当前模型', key: '密钥保护', dpapi: 'DPAPI（仅当前 Windows 用户）', plain: '明文或环境变量', running: '运行中', stopped: '未运行', unhealthy: '进程存在但尚未健康', none: '未登录', waiting: '等待在隔离 Chrome 中登录 muse.ai…', lastOk: '最近一次登录已导入', lastFail: '最近一次登录未完成', loginHint: '点击后在本机打开隔离 Chrome；登录成功后自动导入账号并关闭浏览器。', backendMissing: '未配置桥目录，请先运行 bridge install。', catalogError: '模型目录读取失败',
+      bridge: '本地桥', accounts: '账号', signin: '登录', models: '模型', selected: '当前模型', versions: '版本', mismatch: '插件与桥版本不一致', key: '密钥保护', dpapi: 'DPAPI（仅当前 Windows 用户）', plain: '明文或环境变量', running: '运行中', stopped: '未运行', unhealthy: '进程存在但尚未健康', none: '未登录', waiting: '等待在隔离 Chrome 中登录 muse.ai…', lastOk: '最近一次登录已导入', lastFail: '最近一次登录未完成', loginHint: '点击后在本机打开隔离 Chrome；登录成功后自动导入账号并关闭浏览器。', backendMissing: '未配置桥目录，请先运行 bridge install。', catalogError: '模型目录读取失败',
       remove: '移除', confirmRemove: '确认移除', cancel: '取消', enable: '启用', disable: '停用', test: '检测', testing: '检测中…', checked: '额度读取时间', stale: '未能更新额度，已有数据仅供参考', updated: '额度已更新', testOk: '最近检测通过', testFail: '最近检测未通过', accountHealthy: '正常', accountReady: '已导入', accountError: '异常', accountDisabled: '已停用', used: '使用次数', weeklyUsed: '周额度已用', reset: '重置', extraQuota: '额外额度', extraUsed: '已用', left: '剩余', neverExpires: '从不过期', logs: '最近桥日志', noLogs: '暂无日志',
       errors: { local: '请通过本机回环地址打开 DSH。', auth: '请重新打开本机 DSH Web 后再试。', invalid: '请求无效。', busy: '登录窗口已打开，请先完成当前登录。', busy_account: '账号正忙（可能正在执行任务或检测），请稍后重试。', unavailable: '当前环境不支持打开登录窗口。', bridge_offline: '桥未运行，请先启动桥。', not_found: '账号已不存在，请刷新状态。', status: '读取设置失败，请检查本机 DSH 与桥状态。', action: '操作失败，请查看桥日志后重试。' },
     };
     const en = {
       title: 'Muse (Personal)', subtitle: 'Local bridge and account', refresh: 'Refresh', start: 'Start bridge', stop: 'Stop bridge', login: 'Open sign-in', relogin: 'Sign in again', working: 'Working…', loading: 'Reading status…',
-      bridge: 'Local bridge', accounts: 'Account', signin: 'Sign-in', models: 'Models', selected: 'Selected model', key: 'Key protection', dpapi: 'DPAPI (current Windows user)', plain: 'Plaintext or environment', running: 'Running', stopped: 'Stopped', unhealthy: 'Process alive but not healthy', none: 'Not signed in', waiting: 'Waiting for sign-in in isolated Chrome…', lastOk: 'Last sign-in imported', lastFail: 'Last sign-in did not finish', loginHint: 'Opens isolated Chrome on this PC; after sign-in the account is imported and the browser closes.', backendMissing: 'Bridge directory is not configured. Run bridge install first.', catalogError: 'Could not read model catalog',
+      bridge: 'Local bridge', accounts: 'Account', signin: 'Sign-in', models: 'Models', selected: 'Selected model', versions: 'Versions', mismatch: 'Plugin and bridge versions differ', key: 'Key protection', dpapi: 'DPAPI (current Windows user)', plain: 'Plaintext or environment', running: 'Running', stopped: 'Stopped', unhealthy: 'Process alive but not healthy', none: 'Not signed in', waiting: 'Waiting for sign-in in isolated Chrome…', lastOk: 'Last sign-in imported', lastFail: 'Last sign-in did not finish', loginHint: 'Opens isolated Chrome on this PC; after sign-in the account is imported and the browser closes.', backendMissing: 'Bridge directory is not configured. Run bridge install first.', catalogError: 'Could not read model catalog',
       checked: 'Quota checked', stale: 'Quota unavailable. Previous values may be out of date.', updated: 'Quota updated', remove: 'Remove', confirmRemove: 'Confirm remove', cancel: 'Cancel', enable: 'Enable', disable: 'Disable', test: 'Test', testing: 'Testing…', testOk: 'Last test passed', testFail: 'Last test failed', accountHealthy: 'Healthy', accountReady: 'Imported', accountError: 'Error', accountDisabled: 'Disabled', used: 'Uses', weeklyUsed: 'Weekly used', reset: 'Resets', extraQuota: 'Extra quota', extraUsed: 'Used', left: 'Left', neverExpires: 'Never expires', logs: 'Recent bridge log', noLogs: 'No log yet',
       errors: { local: 'Open DSH through a local loopback address.', auth: 'Reopen this local DSH Web session.', invalid: 'Invalid request.', busy: 'A sign-in window is already open.', busy_account: 'The account is busy with a task or test. Try again shortly.', unavailable: 'Sign-in window is not available here.', bridge_offline: 'The bridge is not running. Start it first.', not_found: 'The account no longer exists. Refresh the card.', status: 'Could not read settings. Check local DSH and the bridge.', action: 'Action failed. Check the bridge log and retry.' },
     };
@@ -85,6 +85,15 @@ window.__ModuleLoader__.load({
           h('div', { style: { display: 'flex', alignItems: 'center', gap: 10 } }, h(Icon), h('div', null, h('div', { style: { fontWeight: 650, fontSize: 16 } }, t.title), h('div', { style: { color: colors.muted, fontSize: 12, marginTop: 2 } }, `${t.subtitle}${state?.version ? ' · v' + state.version : ''}`))),
           !state ? h('div', { style: { color: colors.muted, fontSize: 13 } }, t.loading) : h(React.Fragment, null,
             row(t.bridge, statusText, statusColor),
+            state.versions ? row(t.versions, [
+              (t === zh ? '插件 ' : 'Plugin ') + state.versions.plugin,
+              (t === zh ? '已安装桥 ' : 'Installed bridge ') + (state.versions.installed || '?'),
+              state.versions.bridge && 'muse2api ' + state.versions.bridge,
+            ].filter(Boolean).join(' · '), state.versions.match == null ? colors.muted : state.versions.match ? '#1a9b62' : '#c43c3c') : null,
+            state.versions?.match === false ? h('div', { role: 'alert', style: { color: '#c43c3c', fontSize: 12 } }, t.mismatch + ' · node run.mjs bridge check-upgrade') : null,
+            state.toolTransport ? row(t === zh ? '工具调用方式' : 'Tool transport',
+              state.toolTransport === 'structured' ? (t === zh ? '结构化兼容模式' : 'Structured compatibility mode')
+                : (t === zh ? 'Muse 设备节点' : 'Muse device node')) : null,
             row(t.accounts, !running ? '—' : accounts > 0 ? `${enabledAccounts}${t === zh ? ' 个已启用' : ' enabled'}` : t.none),
             row(t.selected, !running ? '—' : state.selectedModel || (accounts > 0 ? (state.catalogError ? t.catalogError : '—') : t.none)),
             state.models?.length ? row(t.models, state.models.join(', ')) : null,
@@ -105,6 +114,22 @@ window.__ModuleLoader__.load({
                 const confirming = confirmId === a.id;
                 const danger = { ...btn(false, Boolean(busy)), border: '1px solid rgba(196,60,60,.45)', color: '#c43c3c' };
                 const q = a.quota;
+                const cn = t === zh;
+                const usage = r => [
+                  new Date(r.at * 1000).toLocaleString(),
+                  cn ? ({completed:'完成', interrupted:'中断', cancelled:'取消', failed:'失败'}[r.status] || '未知') : r.status,
+                  r.duration_ms != null ? (r.duration_ms / 1000).toFixed(1) + ' s' : null,
+                  r.tool_requests != null ? (cn ? '工具请求 ' : 'Tool requests ') + r.tool_requests : null,
+                  r.tool_acks != null ? (cn ? '网关确认 ' : 'Acknowledged ') + r.tool_acks : null,
+                  r.tool_errors ? (cn ? '拒绝或报错 ' : 'Denied or failed ') + r.tool_errors : null,
+                  r.input_chars != null ? (cn ? '输入字符 ' : 'Input chars ') + r.input_chars : null,
+                  r.images ? (cn ? '图片 ' : 'Images ') + r.images : null,
+                  r.output_bytes != null ? (cn ? '流式输出 ' : 'Stream ') + r.output_bytes + ' B' : null,
+                  r.input_tokens != null ? (cn ? '输入词元 ' : 'Input tokens ') + r.input_tokens : null,
+                  r.output_tokens != null ? (cn ? '输出词元 ' : 'Output tokens ') + r.output_tokens : null,
+                  r.total_tokens != null ? (cn ? '总词元 ' : 'Tokens ') + r.total_tokens : null,
+                  r.credits_used != null ? (cn ? '消耗额度 ' : 'Credits ') + r.credits_used : (cn ? '单次扣费未提供' : 'Charge unavailable'),
+                ].filter(Boolean).join(' · ');
                 const quotaLine1 = q ? [q.plan, q.weeklyUsedPct != null ? `${t.weeklyUsed} ${q.weeklyUsedPct}%` : null, q.weeklyReset ? `${t.reset} ${q.weeklyReset}` : null].filter(Boolean).join(' · ') : '';
                 const quotaLine2 = q ? [q.extraUsedPct != null || q.extraLeft ? t.extraQuota : null, q.extraUsedPct != null ? `${t.extraUsed} ${q.extraUsedPct}%` : null, q.extraLeft ? `${t.left} ${q.extraLeft}` : null, q.extraExpires === 'never' ? t.neverExpires : null].filter(Boolean).join(' · ') : '';
                 return h('div', { key: a.id, style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, fontSize: 13 } },
@@ -115,6 +140,11 @@ window.__ModuleLoader__.load({
                       h('span', { style: { color: healthy ? '#1a9b62' : '#c43c3c', fontSize: 12 } }, label),
                       h('span', { style: { color: colors.muted, fontSize: 12 } }, `${t.used} ${a.useCount}`),
                     ),
+                    a.recentTurns?.length ? h('details', { style: { color: colors.muted, fontSize: 12, paddingLeft: 16, lineHeight: 1.65 } },
+                      h('summary', { style: { cursor: 'pointer' } }, (cn ? '最近回合 ' : 'Recent turns ') + a.recentTurns.length),
+                      ...a.recentTurns.map((r, i) => h('div', { key: i }, usage(r)))) : null,
+                    q?.weeklyDelta != null ? h('div', { style: { color: colors.muted, fontSize: 12, paddingLeft: 16 } },
+                      cn ? '两次检测间周用量增加 ' + q.weeklyDelta + ' 个百分点' : 'Weekly usage since last check +' + q.weeklyDelta + ' pp') : null,
                     quotaLine1 ? h('div', { style: { color: colors.muted, fontSize: 12, lineHeight: 1.5, paddingLeft: 16 } }, quotaLine1) : null,
                     q?.checkedAt ? h('div', { style: { color: colors.muted, fontSize: 12, paddingLeft: 16 } }, t.checked + ' ' + new Date(q.checkedAt * 1000).toLocaleString()) : null,
                     quotaLine2 ? h('div', { style: { color: colors.muted, fontSize: 12, lineHeight: 1.5, paddingLeft: 16 } }, quotaLine2) : null,

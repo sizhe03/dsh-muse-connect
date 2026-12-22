@@ -12,15 +12,16 @@ const ENV_KEYS = [
 ];
 
 export function defaultChromium(env = process.env) {
+  const roots = [...new Set([
+    env.ProgramW6432, env.ProgramFiles || 'C:\\Program Files',
+    env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)', env.LOCALAPPDATA,
+  ].filter(Boolean))];
   const candidates = [
-    env.MUSE2API_CHROMIUM,
-    env.MUSE_CONNECT_CHROMIUM,
-    'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
-    'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
-    'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
-    'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
-  ].filter(Boolean);
-  return candidates.find(p => existsSync(p)) || candidates[0] || '';
+    env.MUSE2API_CHROMIUM, env.MUSE_CONNECT_CHROMIUM,
+    ...roots.map(root => join(root, 'Google', 'Chrome', 'Application', 'chrome.exe')),
+    ...roots.map(root => join(root, 'Microsoft', 'Edge', 'Application', 'msedge.exe')),
+  ];
+  return candidates.find(p => p && statSync(p, { throwIfNoEntry: false })?.isFile()) || '';
 }
 
 /** Build the environment consumed by the patched muse2api checkout. */
@@ -31,6 +32,7 @@ export function bridgeEnv(cfg, env = process.env) {
   return {
     MUSE2API_KEY: cfg.apiKey,
     MUSE_CONNECT_MANAGED: '1',
+    MUSE_CONNECT_UPGRADE_PROBE: cfg.upgradeProbe ? '1' : '0',
     MUSE2API_HOST: url.hostname.replace(/^\[|\]$/g, ''),
     MUSE2API_PORT: url.port || '80',
     MUSE2API_CDP_PORT: String(cfg.cdpPort),
@@ -88,9 +90,31 @@ export function pidAlive(pid) {
   try { process.kill(pid, 0); return true; } catch (e) { return e?.code === 'EPERM'; }
 }
 
+function readJson(file) {
+  try { return JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, '')); } catch { return null; }
+}
+
+export function bridgeMetadata(cfg) {
+  const manifest = readJson(join(cfg.home, 'bridge', 'install.json'));
+  const bridge = cfg.backendDir ? readJson(join(cfg.backendDir, 'version.json')) : null;
+  const accountFile = cfg.backendDir ? join(cfg.backendDir, 'data', 'accounts.json') : '';
+  const accountRecord = accountFile ? readJson(accountFile) : null;
+  const accountFileFormat = Array.isArray(accountRecord) ? 'legacy'
+    : accountRecord?.schema === 'dsh-muse-connect/accounts/dpapi-user/v1' &&
+      typeof accountRecord.protected === 'string' && accountRecord.protected.length ? 'dpapi'
+    : existsSync(accountFile) ? 'invalid' : null;
+  return {
+    installedVersion: typeof manifest?.version === 'string' ? manifest.version : null,
+    bridgeVersion: typeof bridge?.version === 'string' ? bridge.version : null,
+    accountFile: existsSync(accountFile) ? accountFile : null,
+    accountFileProtected: accountFileFormat === 'dpapi',
+    accountFileFormat,
+  };
+}
+
 export function bridgeHealth(cfg, timeoutMs = 2500) {
   return fetch(`${cfg.baseUrl}/admin/accounts`, {
-    headers: { authorization: `Bearer ${cfg.apiKey}` }, signal: AbortSignal.timeout(timeoutMs),
+    headers: { connection: 'close', authorization: `Bearer ${cfg.apiKey}` }, signal: AbortSignal.timeout(timeoutMs),
   }).then(async res => ({ ok: res.ok, status: res.status, body: res.ok ? await res.json().catch(() => null) : null }))
     .catch(error => ({ ok: false, status: 0, error: String(error?.message || error), body: null }));
 }
@@ -125,7 +149,7 @@ export function rotateBridgeLog(file) {
   if (existsSync(file) && statSync(file).size >= 8 * 1024 * 1024) renameSync(file, file + '.1');
 }
 
-export async function startBridge(cfg, { waitMs = 25000 } = {}) {
+export async function startBridge(cfg, { waitMs = 25000, onSpawn } = {}) {
   const home = cfg.home;
   mkdirSync(home, { recursive: true });
   const env = bridgeEnv(cfg);
@@ -151,7 +175,8 @@ export async function startBridge(cfg, { waitMs = 25000 } = {}) {
   } finally { closeSync(fd); }
   if (!child.pid) throw new Error('bridge process did not start');
   child.unref();
-  writeFileSync(pidFile, `${child.pid}\n`, { mode: 0o600 });
+  writeFileSync(pidFile, `${child.pid}\n`, { mode: 0o600, flush: true });
+  onSpawn?.(child.pid);
   const deadline = Date.now() + waitMs;
   let health = { ok: false };
   while (Date.now() < deadline) {
@@ -163,8 +188,9 @@ export async function startBridge(cfg, { waitMs = 25000 } = {}) {
   throw new Error(`bridge did not become healthy within ${waitMs} ms; log tail:\n${tailFile(logFile)}`);
 }
 
-export function stopBridge(cfg) {
+export function stopBridge(cfg, { expectedPid } = {}) {
   const pid = readPid(cfg.home);
+  if (expectedPid && pid !== expectedPid) throw new Error('桥进程已更换，拒绝停止');
   const pidFile = join(cfg.home, 'bridge.pid');
   if (!pid) return { stopped: false, reason: 'no pid file' };
   if (!pidAlive(pid)) { rmSync(pidFile, { force: true }); return { stopped: false, reason: 'process already gone', pid }; }
@@ -172,7 +198,7 @@ export function stopBridge(cfg) {
     // Only terminate the process tree we created: verify its command line before taskkill.
     const ps = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `(Get-CimInstance Win32_Process -Filter "ProcessId=${pid}").CommandLine`], { encoding: 'utf8', windowsHide: true, timeout: 15000 });
     const cmd = String(ps.stdout || '');
-    if (!/uvicorn/i.test(cmd) || !/app:app/i.test(cmd)) {
+    if (!/uvicorn/i.test(cmd) || !/app:app/i.test(cmd) || (expectedPid && !new RegExp('--port\\s+' + (new URL(cfg.baseUrl).port || 80) + '(?:\\s|$)').test(cmd))) {
       throw new Error(`pid ${pid} does not look like the Muse bridge; refusing to stop it`);
     }
     spawnSync('taskkill.exe', ['/PID', String(pid), '/T', '/F'], { encoding: 'utf8', windowsHide: true, timeout: 20000 });
@@ -180,7 +206,10 @@ export function stopBridge(cfg) {
     try { process.kill(-pid, 'SIGTERM'); } catch { try { process.kill(pid, 'SIGTERM'); } catch {} }
   }
   const deadline = Date.now() + 8000;
-  while (Date.now() < deadline && pidAlive(pid)) spawnSync(process.platform === 'win32' ? 'cmd.exe' : 'sh', process.platform === 'win32' ? ['/c', 'ping -n 1 127.0.0.1 >nul'] : ['-c', 'sleep 0.2'], { windowsHide: true });
+  while (Date.now() < deadline && pidAlive(pid)) {
+    if (process.platform === 'win32') Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200);
+    else spawnSync('sh', ['-c', 'sleep 0.2'], { windowsHide: true });
+  }
   const alive = pidAlive(pid);
   if (!alive) rmSync(pidFile, { force: true });
   return { stopped: !alive, pid, stillAlive: alive };
@@ -193,5 +222,56 @@ export async function bridgeStatus(cfg) {
   return {
     running: alive && health.ok, pid: alive ? pid : null, healthy: health.ok, httpStatus: health.status || 0,
     accounts: accountCount(health.body), log: join(cfg.home, 'bridge.log'),
+    ...bridgeMetadata(cfg),
+  };
+}
+
+export async function bridgeUpgradeCheck(cfg, targetVersion, { recovering = false } = {}) {
+  const status = await bridgeStatus(cfg);
+  const reasons = [];
+  const lock = join(cfg.home, 'bridge-upgrade.lock');
+  let owner = null;
+  try { owner = Number(readFileSync(lock, 'utf8')); }
+  catch (e) { if (e.code !== 'ENOENT') throw e; }
+  const active = Number.isSafeInteger(owner) && owner > 0 && pidAlive(owner);
+  if (active && owner !== process.pid) reasons.push('upgrade_in_progress');
+  const recoveryRequired = !recovering && !active && (owner !== null || existsSync(join(cfg.home, 'bridge-upgrade.json')));
+  if (recoveryRequired) reasons.push('upgrade_recovery_required');
+  let hosts = [];
+  let browserRunning = null;
+  if (!cfg.backendDir || !existsSync(join(cfg.backendDir, 'app.py'))) reasons.push('backend_missing');
+  if (status.pid && !status.healthy) reasons.push('bridge_unhealthy');
+  else if (!status.pid && (status.healthy || status.httpStatus)) reasons.push('unmanaged_listener');
+  else if (status.running) {
+    if (status.accounts === null) reasons.push('accounts_unavailable');
+    if (status.accounts > 0 && !status.accountFile) reasons.push('account_file_missing');
+    try {
+      const res = await fetch(`${cfg.baseUrl}/pi/v1/hosts`, {
+        headers: { connection: 'close', authorization: `Bearer ${cfg.apiKey}` }, signal: AbortSignal.timeout(5000),
+      });
+      if (!res.ok) reasons.push('hosts_unavailable');
+      else {
+        const body = await res.json();
+        if (!Array.isArray(body)) reasons.push('hosts_unavailable');
+        else hosts = body;
+      }
+    } catch { reasons.push('hosts_unavailable'); }
+    try {
+      const res = await fetch(`${cfg.baseUrl}/admin/status`, {
+        headers: { connection: 'close', authorization: `Bearer ${cfg.apiKey}` }, signal: AbortSignal.timeout(5000),
+      });
+      if (res.ok) browserRunning = (await res.json()).browser_running === true;
+    } catch {}
+  }
+  if (hosts.length) reasons.push('active_turns');
+  if (status.accountFile && status.accountFileFormat === 'invalid') reasons.push('account_file_invalid');
+  return {
+    recoveryRequired, targetVersion, currentVersion: status.installedVersion, bridgeVersion: status.bridgeVersion,
+    healthy: status.healthy, running: status.running, pid: status.pid, accounts: status.accounts,
+    browserRunning, activeTurns: hosts.length,
+    versionMatch: !targetVersion || !status.installedVersion || status.installedVersion === targetVersion,
+    accountFileProtected: status.accountFileProtected, accountFileFormat: status.accountFileFormat,
+    migrationRequired: status.accountFileFormat === 'legacy', safeToStop: reasons.length === 0,
+    ready: reasons.length === 0, reasons,
   };
 }

@@ -3,24 +3,23 @@
 // to muse.ai, imports that profile's muse.ai cookies into the local loopback bridge, and
 // closes the browser. Cookie values are never printed or written by this script.
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync } from 'node:fs';
+import { once } from 'node:events';
+import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { defaultChromium } from '../src/bridge.js';
 import { loadConfig } from '../src/config.js';
 
 const args = process.argv.slice(2);
 const flag = (name, fallback) => { const i = args.indexOf(name); return i >= 0 && args[i + 1] ? args[i + 1] : fallback; };
 const cdpPort = Number(flag('--port', '19231'));
 const timeoutSec = Math.max(30, Number(flag('--timeout', '300')));
-const chrome = flag('--chrome', process.env.MUSE_CONNECT_CHROME || [
-  'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
-  'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
-  'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
-].find(p => existsSync(p)) || '');
-if (!chrome) throw new Error('Chrome/Edge not found; pass --chrome <path>');
 const cfg = loadConfig();
+const chrome = flag('--chrome', process.env.MUSE_CONNECT_CHROME || cfg.chromiumPath || defaultChromium());
+if (!chrome) throw new Error('Chrome/Edge not found; pass --chrome <path>');
 const profile = join(cfg.home, 'login-profile');
 mkdirSync(profile, { recursive: true });
 const child = spawn(chrome, [`--remote-debugging-port=${cdpPort}`, `--user-data-dir=${profile}`, '--incognito', '--no-first-run', '--no-default-browser-check', '--new-window', 'https://muse.ai/'], { stdio: 'ignore', detached: false });
+await once(child, 'spawn').catch(() => { throw new Error('无法启动浏览器，请检查 --chrome 或 chromiumPath 配置。'); });
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 async function cdpCall(url, method, params = {}) {
   const ws = new WebSocket(url);

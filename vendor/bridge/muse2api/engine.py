@@ -578,6 +578,11 @@ class MuseEngine:
             page.send("Network.enable")
             page.send("Page.enable")
             page.send("Runtime.enable")
+            listener = getattr(self._ensure_local(), "device_listener", None)
+            if listener:
+                page.send("Page.addScriptToEvaluateOnNewDocument", {
+                    "source": "if (window.top === window && location.origin === 'https://muse.ai') " + listener,
+                })
             page.send("Browser.setDownloadBehavior", {
                 "behavior": "allow", "downloadPath": self._new_download_dir(),
                 "browserContextId": ctx_id,
@@ -1042,7 +1047,13 @@ class MuseEngine:
         while time.time() < deadline:
             try:
                 st = page.js("""(function(){
-                    if (document.readyState !== 'complete') return 'loading';
+                    // Third-party resources can keep an already connected chat
+                    // in "interactive" for minutes. Do not reload a ready gateway.
+                    if (document.readyState !== 'complete') {
+                        var runtime = window.__hatchEarlyGatewayRuntimeState?.activeRuntime;
+                        if (document.readyState !== 'interactive' || !runtime?.getSnapshot()?.isConnected)
+                            return 'loading';
+                    }
                     if (!document.querySelector('textarea')) return 'no-ta';
                     var h = document.querySelector('[data-hatch-shell-hydration-state]');
                     if (h && h.getAttribute('data-hatch-shell-hydration-state') !== 'hydrated') return 'hydrating';
@@ -1067,16 +1078,13 @@ class MuseEngine:
         try:
             needs_nav = self.page.js("""(function(forChat){
                 var d = document.querySelector('[role="dialog"]');
-                if (d) {
-                    // 优先点明确的关闭按钮；视频查看器里第一个按钮可能是「下载」，不能盲点
+                if (d && d.querySelector('video')) {
+                    // Never act on an unrelated approval dialog during thread reset.
                     var c = d.querySelector('button[aria-label*="close" i], button[aria-label*="关闭"], [data-testid*="close" i]');
                     if (c) c.click();
-                    else if (d.querySelector('video')) {
+                    else {
                         var t = document.activeElement || document.body;
                         t.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', code:'Escape', keyCode:27, which:27, bubbles:true, cancelable:true}));
-                    } else {
-                        var b = d.querySelector('button');
-                        if (b) b.click();
                     }
                 }
                 var scope = document.querySelector('main,[class*="chat-scroll"],[class*="hatch-chat-scroll"]') || document.body;
@@ -1494,19 +1502,10 @@ class MuseEngine:
             pass
         time.sleep(0.1)
 
-        rect = self.page.js(
-            "(function(){var t=document.querySelector('textarea');if(!t)return null;"
-            "var r=t.getBoundingClientRect();"
-            "return JSON.stringify({x:Math.round(r.left+r.width/2),"
-            "y:Math.round(r.top+r.height/2)});})()")
-        if not rect:
+        # A modal may cover the textarea. A coordinate click could activate an
+        # unrelated action even when the composer can still be focused directly.
+        if not self.page.js("!!document.querySelector('textarea')"):
             raise MuseGenerationError("找不到聊天输入框")
-        c = json.loads(rect)
-        for t in ("mousePressed", "mouseReleased"):
-            self.page.send("Input.dispatchMouseEvent",
-                           {"type": t, "x": c["x"], "y": c["y"],
-                            "button": "left", "clickCount": 1})
-        time.sleep(0.1)
 
         # 触发 React 18 原型 setter 以及 input/change 事件以同步发送按钮状态
         # （对于 DeepSeek/Codex 等 100KB+ 超长上下文，直接走原型 setter 仅需 <1s，避免 Input.insertText 逐字注入卡死）
@@ -1520,7 +1519,8 @@ class MuseEngine:
             "ta.dispatchEvent(new Event('change',{bubbles:true}));"
             "return (ta.value||'').length;})(%s)")
         val_len = self.page.js(_SETTER_JS % json.dumps(prompt)) or 0
-        if not val_len and len(prompt) < 500:
+        focused = "document.activeElement === document.querySelector('textarea')"
+        if not val_len and len(prompt) < 500 and self.page.js(focused) is True:
             self.page.send("Input.insertText", {"text": prompt})
             self.page.js(_SETTER_JS % json.dumps(prompt))
 
@@ -1537,6 +1537,8 @@ class MuseEngine:
         if clicked != "clicked":
             # 兜底：Ctrl+Enter 或普通 Enter
             for combo in ({"modifiers": 1}, {}):
+                if self.page.js(focused) is not True:
+                    break
                 for t in ("keyDown", "char", "keyUp"):
                     params = {"type": t, "key": "Enter", "code": "Enter",
                               "windowsVirtualKeyCode": 13, "nativeVirtualKeyCode": 13,
@@ -1552,6 +1554,8 @@ class MuseEngine:
                         break
                 except Exception:
                     pass
+        if clicked != "clicked" and clicked != "enter-sent":
+            raise MuseGenerationError("未确认发送，请检查 Muse 输入框和当前会话后再试")
         time.sleep(0.3)
         return clicked
 
@@ -2181,20 +2185,22 @@ class MuseEngine:
 
     def _chat_stream_turn(self, prompt: str, timeout: int, stop_event):
         base_agent, base_text, _ = self._poll_chat()
+        if stop_event is not None and stop_event.is_set():
+            return
         self._send(prompt)
 
         t_sent = time.time()
         deadline = t_sent + timeout
         # pi-native: gateway events / device calls count as liveness so a long tool turn
         # whose visible text arrives later is not cut off by the ordinary 40s first-byte bound.
-        ftt = float(getattr(self, 'first_token_timeout', 40.0))
-        idle = float(getattr(self, 'idle_timeout', 0) or 0) or None
-        activity_fn = getattr(self, 'activity_fn', None)
+        ftt = float(getattr(self._ensure_local(), 'first_token_timeout', 40.0))
+        idle = float(getattr(self._ensure_local(), 'idle_timeout', 0) or 0) or None
+        activity_fn = getattr(self._ensure_local(), 'activity_fn', None)
         def alive_since(t0):
             a = activity_fn() if activity_fn else 0
             return max(t0, a or 0)
         sent, last, stable = "", None, 0
-        got_first = False
+        bubble = None
 
         # 1. 等待助手生成并开始吐字（高频 60ms 采样，捕获到首批增量文字瞬间 yield 出去）
         while True:
@@ -2223,7 +2229,7 @@ class MuseEngine:
                 sent = cur
                 yield delta
                 last = cur
-                got_first = True
+                bubble = cnt
                 break
 
         # 2. 持续捕获增量文本
@@ -2240,6 +2246,12 @@ class MuseEngine:
                 continue
 
             if cur != last:
+                # The same DOM bubble can temporarily shrink during a rerender.
+                # Keep the longest emitted prefix so its return cannot replay text.
+                if cnt == bubble and sent.startswith(cur):
+                    last, stable = cur, 0
+                    continue
+                bubble = cnt
                 delta = cur[len(sent):] if cur.startswith(sent) else cur
                 if delta:
                     sent = cur

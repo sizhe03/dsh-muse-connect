@@ -13,6 +13,7 @@ export function turnBudgets(values = {}) {
     return n;
   };
   return {
+    // pi_host.request_cancel waits up to 45 s for cleanup. Allow time for the HTTP reply.
     cancelTimeoutMs: ms('cancelTimeoutMs', 50000),
     receiptTimeoutMs: ms('receiptTimeoutMs', 45000),
     queueTimeoutMs: ms('queueTimeoutMs', 300000),
@@ -56,8 +57,12 @@ export function loadConfig(env = process.env) {
   }
   const apiKey = String(storedKey || '').trim();
   if (!apiKey) throw new Error('dsh-muse-connect: bridge API key is not configured. Run `dsh-muse-connect init` first.');
+  // Structured transport is the reliable default on real Muse web sessions.
+  // Native device calls remain available as an explicit compatibility option.
+  const toolTransport = env.MUSE_CONNECT_TOOL_TRANSPORT || stored.toolTransport || 'structured';
+  if (!['native','structured'].includes(toolTransport)) throw new Error('Invalid toolTransport');
   return Object.freeze({
-    home, file, baseUrl, apiKey,
+    home, file, baseUrl, apiKey, toolTransport,
     provider: stored.provider || 'muse',
     displayName: stored.displayName || 'Muse（个人版）',
     nodeId: stored.nodeId || 'dsh-muse-connect',

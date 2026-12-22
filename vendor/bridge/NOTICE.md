@@ -8,18 +8,23 @@
 - 固定提交：`3db24a118e619b203bf1b18a8fbe27ef19170325`
 - 许可证：MIT，原始文本见 `muse2api/LICENSE`。
 - 本快照包含本机兼容补丁：
+  - 0.2.0 增加受限的内联图片输入、按线程隔离的回合计时、按账号记录的用量摘要及周额度变化。
+  - 0.2.0 的临时升级进程只检查本地账号和接口，跳过浏览器预热与定期保活。
   - 本地修订在 DSH 托管模式下禁用跨域授权，禁止独立轮换桥密钥，缺少密钥时拒绝请求。独立启动时默认不授权跨域，可通过 MUSE2API_CORS_ORIGINS 指定来源。
   - Alpha.16 在 `pi_native.py` 中区分周期注册与心跳错误，优先处理已排队工具结果，首次注册超时在发出提示词前结束。
   - Alpha.12 在 `app.py` 中支持取消账号排队，在 `pi_native.py` 中加入回合响应头和按归属校验的取消分支，在 `pi_host.py` 中等待清理和租约释放并跳过取消后的保留期。
   - Alpha.11 在 `app.py` 中为账号租约记录操作类别和时长。检测及额度读取限时等待，等待时不占浏览器槽位。预热清理失败也会释放租约。
   - Alpha.11 在 `pi_native.py` 中按账号合并目录请求，仅缓存有效响应。工作线程在获取失败、超时或清理异常时显式报错。
   - `app.py` 末尾注册 `pi_native.register(app, globals())`。
+  - `cdp.py`：`3FA961A556117A818E57EB6481D342FA9515861134262A8EE2152B434C653F01`
   - `engine.py` 适配 `MuseTimeoutError`、`first_token_timeout`、`idle_timeout` 与 `activity_fn`，让设备调用事件为首字节等待续期。
-  - `pi_native.py` 在首次 `node.register` 成功后立即记录心跳窗口，避免 `pump()` 在同一连接上立刻重复注册（DSH Web 长连接下会触发 `node re-register` 警告并导致工具节点不可用）。
+  - 0.2.0 的 `pi_native.py` 在发送任务前跨启动阶段确认设备心跳。健康连接只发心跳，失效后重新注册。浏览器保留待读取的事件直到下一轮确认，桥按请求编号去重并记录工具计数。
+  - 0.2.0 调整托管桥冷启动、页面就绪检查和设备监听时机。CDP 请求共用锁和套接字等待预算。页面清理不再点击未知弹窗的按钮。
 - SHA-256：
-  - `app.py`：`F8692D5D87B17E38B3865FB4C0EF4FF31C66E4BF3AA3F9DEF4393CB28B353C55`
+  - `app.py`：`C125752079EF4A09B8A864E5FE5FE364D918D1108C8A27CCA7E8B51AF7411C04`
   - `config.py`：`12E317881439923A6A010D2F0C06EF0CED18FAF7E2890A9030801F523942DF59`
-  - `engine.py`：`CE0330D2FD37DF268098732D9B3C7BE9E837408D7DB143D241682D23EA84F893`
+  - `cdp.py`：`3FA961A556117A818E57EB6481D342FA9515861134262A8EE2152B434C653F01`
+  - `engine.py`：`284F7C94A08910D660FBD42146228BC4D742F80E95263FC2AC6DFD378E5928B0`
 
 ## pi-muse pi-native 集成
 
@@ -28,8 +33,8 @@
 - 许可证：MIT，文本见 `PI-MUSE-LICENSE.txt`。
 - 复制文件：上游 `backend/pi_native.py`、`backend/pi_host.py`，位于 `muse2api/` 下供桥加载。
 - SHA-256：
-  - `pi_native.py`：`E5B5D19D749DC078C2431A6ACC004B7E016FE12A8E7D0AABAB85962C00BF5AF9`
-  - `pi_host.py`：`B8028171BA36EA97CBC2C999727E165F5D83A9F567885FE3B57D33695C2E1A32`
+  - `pi_native.py`：`6505738C150FFCFA668D46723A452127B81A30EBB1BE93529082FCFA46980AFC`
+  - `pi_host.py`：`7482520428B8AD7055692EC239D105974CC274679252D165DFDF947B8A73FEBD`
 
   - 本地新增 pi_media.py，SHA-256 为 33230370010926EB6B1925D472FD52B0413BB144FF3C8B4ECDF6CA08DFFDF36B
 

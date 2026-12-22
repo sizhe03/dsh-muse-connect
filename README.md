@@ -8,8 +8,8 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/DeepSeek%20Harness-provider-2f6fed" alt="DeepSeek Harness provider">
-  <img src="https://img.shields.io/badge/version-0.2.0--alpha.21-orange" alt="version 0.2.0-alpha.21">
-  <img src="https://img.shields.io/badge/status-Alpha-orange" alt="Alpha">
+  <img src="https://img.shields.io/badge/version-0.2.0-blue" alt="version 0.2.0">
+  <img src="https://img.shields.io/badge/platform-Windows-0078D4" alt="仅支持 Windows">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="MIT license">
 </p>
 
@@ -22,7 +22,9 @@
 </p>
 
 > [!WARNING]
-> **优先使用小号或专门测试账号，大号不建议使用。** 这是 Alpha 版本，依赖非官方个人版 Muse 网页设备协议。普通聊天、长回合、工具调用和媒体生成都可能消耗额度，服务端也可能限流、限制账号或改变协议。
+> **优先使用专门测试账号，不建议使用主账号。** 本插件依赖非官方个人版 Muse 网页设备协议。普通聊天、长回合、工具调用和媒体生成都可能消耗额度，服务端也可能限流、限制账号或改变协议。
+
+**仅支持 Windows。** 内置桥使用当前 Windows 用户的 DPAPI 保护账号文件。需要 Chrome 或 Edge，以及 Python 3.11–3.15。Node.js 版本要求与 DSH 0.3.0-rc.4 一致（`^24.22.3 || >=26.13.1`）。
 
 > [!NOTE]
 > 本插件与同一作者的 [dsh-muse-media](https://github.com/sizhe03/dsh-muse-media) 面向不同场景。dsh-muse-media 是显式图片和视频工具，本插件是 Muse 对话模型 provider。两者应安装在独立 profile。
@@ -34,15 +36,15 @@
 | 明确生成图片或视频，并拿到媒体文件 | dsh-muse-media |
 | 让 Muse 参与当前 DSH 对话、阅读上下文、调用 DSH 工具 | dsh-muse-connect |
 
-本插件把已登录的个人版 Muse 账号作为 DeepSeek Harness（DSH）的模型 provider。DSH 继续管理上下文、工具审批、工具执行和会话。Muse 模型通过本机设备节点发出工具调用，由 DSH 执行并把结果送回 Muse 同一轮。
+本插件把已登录的个人版 Muse 账号作为 DeepSeek Harness（DSH）的模型 provider。0.2.0 默认使用结构化兼容模式。Muse 每一步返回一个受校验的单步计划或答案，由 DSH 管理上下文、工具审批、工具执行和结果回传。显式选择 `native` 时才使用本机设备节点。
 
 ## 工作方式
 
 1. 在 DSH 模型选择器中选择「Muse（个人版） · Auto」。
-2. DSH 把当前对话和可用工具定义交给本机桥。
+2. DSH 把当前对话和可用工具定义交给本机桥。默认 structured 模式把工具 schema 和当前步骤 ID交给 Muse。
 3. 本机桥通过隔离浏览器复用已登录的 Muse 网页会话。
-4. Muse 返回文字或工具请求，DSH 执行工具并把结果回传到同一轮。
-5. 如果 Muse 返回正式的图片或视频展示记录，桥会校验并保存到本机目录。
+4. Muse 返回完整的单步计划或答案，插件校验后交给 DSH 执行工具，并把结果回传到下一步。
+5. structured 模式不注册设备节点，也不下载 Muse 媒体。明确的图片和视频生成任务继续使用 dsh-muse-media。
 
 ## 图片和视频示例
 
@@ -72,13 +74,13 @@
 
 ## 与 dsh-muse-media 的区别
 
-| 项目 | dsh-muse-media | dsh-muse-connect Alpha.21 |
+| 项目 | dsh-muse-media | dsh-muse-connect 0.2.0 |
 | --- | --- | --- |
 | DSH 角色 | 提供 muse_connect_image 和 muse_connect_video 工具 | 注册 muse 模型 provider |
 | 触发方式 | 明确提交图片或视频任务 | 选中 Muse 后，普通对话也会发送给 Muse |
-| 主要输出 | 图片、视频和任务回执 | 模型文字、工具回合，以及可能出现的媒体展示记录 |
+| 主要输出 | 图片、视频和任务回执 | 模型文字和 DSH 工具回合 |
 | 适合场景 | 可控的媒体生成工作流 | 需要 Muse 参与推理和工具协作的 DSH 对话 |
-| 风险范围 | 主要集中在媒体生成任务 | 覆盖普通对话、长回合、工具调用和媒体生成 |
+| 风险范围 | 主要集中在媒体生成任务 | 覆盖普通对话、长回合和工具调用 |
 
 dsh-muse-media 的 README、安装包和账号配置不要被本插件覆盖。两个产品使用不同的安装目录和 profile。
 
@@ -103,7 +105,63 @@ DSH 官方安装包目前不预置第三方索引。添加后，Discover 会显�
 - 看到超时、断桥或“已生成”的文字承诺时，先检查实际工具结果和输出目录，再决定是否重试。
 - 请为 Muse Connect 使用独立 profile，保留日常环境中 dsh-muse-media 的安装和账号配置。
 
-## Alpha.21 账号保护与回合修复
+## 工具请求与回执
+
+### 需要稳定调用本地工具时
+
+如果 Muse 只回复“正在调用”或报 `node_invoke_timeout`，先核对 DSH 工具记录及已生成的文件。0.2.0 默认使用结构化兼容模式。请先关闭对应 profile 的旧 DSH 进程，保留本地桥。
+
+```powershell
+$env:MUSE_CONNECT_TOOL_TRANSPORT = 'structured'
+dsh --profile muse-connect
+```
+
+也可在现有 `provider.json` 添加 `"toolTransport": "structured"` 并重启 DSH。环境变量优先，显式改为 `native` 可恢复原生设备模式。打开「设置 → Muse Connect」查看当前工具调用方式。
+
+兼容模式下，每个步骤用独立编号。插件只处理本轮成功结束后返回的完整结构化回复，核对步骤编号、工具名、必填参数及基本类型。DSH 继续负责最终参数校验、权限审批和执行。请保留审批，逐次核对请求。步骤编号用于关联请求，不能阻止恶意提示诱导模型提出操作。
+
+每次工具调用后会将 DSH 提供的历史和结果摘要发给 Muse，启动下一次模型请求。长结果受历史预算限制。启用工具时会等待完整回复，耗时和额度消耗可能增加。此模式不注册设备，不产生设备网关回执，也不下载 Muse 生成的媒体。工具执行情况请查看 DSH 工具卡片。两种模式不会自动切换或重发失败任务。
+
+### 原生设备模式（兼容选项）
+
+使用 0.2.0 的插件和配套桥。每轮的设备名和编号带有相同的随机后缀。新页面注册后，桥在发送任务前会跨越启动阶段检查心跳，默认至少观察 16 秒。连接切换时会重新注册并确认心跳，超过注册预算则在发送前报错。正常运行时每隔约 4 秒发送心跳，工具结果优先提交。
+
+在「设置 → Muse Connect → 最近回合」查看启用设备工具的回合。旧记录没有这些计数。
+
+- **工具请求**只统计桥收到的本轮设备请求，按请求编号去重。计数为零时，聊天里的“正在调用”不能证明本机执行了操作。
+- **网关确认**表示 Muse 确认收到了工具结果，拒绝和报错也可以有回执。**拒绝或报错**统计提交给网关的失败结果。
+- 如果确认数少于请求数，先查看 DSH 的工具结果和实际文件，再决定是否重试。重新连接不会自动重复已受理的操作。
+
+## 图片输入和用量记录
+
+在 DSH 新会话中选择「Muse（个人版） · Auto」，通过输入框添加图片。发送前请确认你愿意把这些图片交给 Muse。插件只读取本次用户消息的 DSH 附件，不扫描本地文件，不抓取图片网址，也不重新上传历史图片。需要比较两张图时，请在同一条消息中附上两张。支持 PNG、JPEG、WebP 和 GIF，每轮最多 4 张，经过 DSH 处理后单张最多 8 MiB，合计最多 20 MiB。旧桥不支持图片接口时会提示升级。含图片的请求在被接收后不会自动重发。
+
+打开「设置 → Muse Connect」，展开账号下的「最近回合」。每个账号最多保存 20 条记录，跟随账号文件加密。输入字符包含交给 Muse 的上下文，输出字节只计算流式正文，耗时从桥开始处理本轮模型请求起算。记录不含提示词、图片内容或工具参数。
+
+只有网关在本轮唯一一条助手消息中返回明确的用量字段时，才显示对应的词元或额度。缺少扣费数据时显示「单次扣费未提供」。点击「检测」后，如果连续两次读取到同一周的重置时间和有效百分比，会显示两次检测间的变化。这个差值包括该账号在其他地方的使用。
+
+## 升级到 0.2.0
+
+先将独立 profile 中的插件更新到 0.2.0。使用原 Windows 用户和原来的 `MUSE_CONNECT_HOME`，进入该 profile 的 `node_modules/dsh-muse-connect` 目录。暂停新对话、登录和账号管理操作，等待所有回合结束。
+
+```powershell
+node .\run.mjs bridge check-upgrade
+```
+
+确认 `ready` 和 `safeToStop` 均为 `true`。如果 `currentVersion` 已是 `0.2.0`，通常无需再次升级。否则执行以下命令。
+
+```powershell
+node .\run.mjs bridge upgrade --python python
+node .\run.mjs bridge status
+```
+
+安装依赖和临时端口验证期间，原先运行的旧桥保持可用。临时桥只检查本地接口和账号，跳过浏览器预热与保活。切换前再次检查活动回合及账号变动。成功后请重启 DSH Web，确认设置页中的插件与已安装桥版本一致。muse2api 有独立版本号。
+
+新桥使用 `upgrade-staging` 下的独立目录。**成功后该目录就是正在使用的安装，请勿清理。** 只迁移账号，保留旧目录和原媒体文件。旧桥的自定义 `.env` 设置需单独核对，尤其是 `MUSE_CONNECT_OUTPUT_DIR`。不要复制旧密钥。旧版明文账号数组会在写入新目录前加密，旧文件仍需自行妥善保管。
+
+切换出错时升级器尝试恢复安装清单并重启原先运行的旧桥。检查 `bridge status` 中的版本、健康状态和账号数。如果断电或升级进程意外退出，先运行 `bridge check-upgrade`。看到 `recoveryRequired: true` 后，在同一目录运行 `node .\run.mjs bridge recover`。配置尚未切换时恢复原安装，已切换且清单匹配时保留新桥。若进程归属、活动回合或配置存在冲突，命令会保留记录，请勿手动删除锁文件或候选目录。若报告回滚失败，请保留两个目录和脱敏日志，避免重复安装。
+
+## Alpha.21 账号保护与回合修复（历史版本）
 
 ### 账号与升级
 
@@ -129,11 +187,11 @@ Windows 和 DSH 0.3.0-rc.4 隔离实测通过。真实编程示例收到 7 次�
 
 请同步升级随包的 Python 桥。文字流结束后，桥会核对远端任务状态。仍在执行时保持设备连接，原空闲和总时限继续有效。主对话启用工具时，桥从当前回合的助手展示记录读取媒体，保存到桥的 data/media 目录。可在桥的 .env 中用 MUSE_CONNECT_OUTPUT_DIR 指定固定的本机绝对目录。对话里的路径不能更改此设置。
 
-支持 WebP、PNG、JPEG 和 MP4，每轮最多 12 个不同路径、合计 128 MiB。桥检查声明大小、文件头和本地文件摘要，再追加保存路径。遇到回传错误时先检查目录，避免重复生成。没有展示记录时，文字描述不能证明文件已经保存。该功能不增加图片输入能力，也不保证 Muse 一定生成媒体。
+支持 WebP、PNG、JPEG 和 MP4，每轮最多 12 个不同路径、合计 128 MiB。桥检查声明大小、文件头和本地文件摘要，再追加保存路径。遇到回传错误时先检查目录，避免重复生成。没有展示记录时，文字描述不能证明文件已经保存。此处说明 Alpha.20 的媒体输出。图片输入见上方 0.2.0 说明。
 
 ## Alpha.19 网页切换模型
 
-在已有会话切换到 Muse 时，DSH 会在压缩上下文前查询图片计费。插件现在提供与 DSH 基类一致的默认计费和尺寸查询接口，仍只支持文本输入。新会话发送前，请确认输入框下方选中「Muse（个人版） · Auto」。
+在已有会话切换到 Muse 时，DSH 会在压缩上下文前查询图片计费。Alpha.19 提供了默认计费和尺寸查询接口，当时仅支持文本输入。新会话发送前，请确认输入框下方选中「Muse（个人版） · Auto」。
 
 ## Alpha.18 空闲超时后的有界恢复
 
@@ -217,7 +275,7 @@ node .\run.mjs bridge start    # 再次启动
 node .\run.mjs bridge env      # 除密钥外的桥环境
 ```
 
-`bridge start` 在后台启动 `uvicorn app:app`，PID 写入 `$MUSE_CONNECT_HOME/bridge.pid`，日志追加到 `bridge.log`。Alpha.20 将桥密钥明文写入 `.env`。Alpha.21 托管桥在启动时通过进程环境接收密钥，重新执行 `init` 会清除旧的 `MUSE2API_KEY` 配置行。旧安装不会自动迁移。请限制数据目录的访问权限。Windows 默认配置的 `provider.json` 保存 DPAPI 加密记录。`--plain` 只用于没有 DPAPI 的调试环境。
+`bridge start` 在后台启动 `uvicorn app:app`，PID 写入 `$MUSE_CONNECT_HOME/bridge.pid`，日志追加到 `bridge.log`。Alpha.20 将桥密钥明文写入 `.env`。Alpha.21 托管桥在启动时通过进程环境接收密钥，重新执行 `init` 会清除旧的 `MUSE2API_KEY` 配置行。旧安装不会自动迁移。请限制数据目录的访问权限。Windows 默认配置的 `provider.json` 保存 DPAPI 加密记录。`--plain` 仅用于调试插件密钥，账号文件仍要求 Windows DPAPI。
 
 已有自行准备的 patched 桥检出时，仍可手动运行 `init --backend <dir> --python <venv-python>` 接管，不复制内置源码。
 
@@ -239,15 +297,15 @@ node .\run.mjs status
 
 ## 安装到 DSH（隔离 profile）
 
-Windows 用户可用下面的命令把 Alpha.21 安装到独立的 `muse-connect` profile。DSH 会自动登记插件。不要省略版本直接安装同名 npm 包，当前 `latest` 仍指向旧版。
+0.2.0 发布后，Windows 用户可用以下命令安装到独立的 `muse-connect` profile。DSH 会自动登记插件。发布前验证时可将包名和版本替换为本地 `.tgz` 文件的绝对路径。
 
 ```powershell
-dsh plugin --profile muse-connect add https://github.com/sizhe03/dsh-muse-connect/releases/download/v0.2.0-alpha.21/dsh-muse-connect-0.2.0-alpha.21.tgz
+dsh plugin --profile muse-connect add dsh-muse-connect@0.2.0
 ```
 
 安装后，请在该 profile 的 `node_modules/dsh-muse-connect` 目录按[内置桥说明](#安装并启动内置桥)安装并启动 Python 桥，再按[登录说明](#登录账号)用小号登录。在同一 profile 中选择「Muse（个人版） · Auto」。
 
-如果标题生成等辅助调用也使用默认模型，可暂时禁用 `session-title-llm`。插件会按 `purpose` 走无工具辅助通道，Alpha 版尚未完整验证标题生成体验。
+如果标题生成等辅助调用也使用默认模型，可暂时禁用 `session-title-llm`。插件会按 `purpose` 走无工具辅助通道，标题生成体验尚未完整验证。
 
 ## 配置
 
@@ -259,12 +317,15 @@ dsh plugin --profile muse-connect add https://github.com/sizhe03/dsh-muse-connec
 | `apiKeyProtected` / `MUSE_CONNECT_BRIDGE_KEY` | 无 | 与 muse2api `MUSE2API_KEY` 一致；默认 Windows DPAPI 保护，环境变量可覆盖。旧版明文 `apiKey` 仍可读取，重新 `init` 后迁移 |
 | `backendDir` / `--backend` | `bridge install` 设为 `$MUSE_CONNECT_HOME/bridge/muse2api` | 已包含 pi-native 集成与依赖的 muse2api 目录 |
 | `pythonPath` / `--python` | `<backendDir>\venv\Scripts\python.exe` | 运行桥的 Python |
+| `chromiumPath` / `--chromium` | 自动查找 Chrome 或 Edge | 可指定浏览器可执行文件的绝对路径。登录脚本可用 `--chrome` 或 `MUSE_CONNECT_CHROME` 单独指定 |
 | `cdpPort` / `--cdp-port` | `19220` | 隔离桥使用的 Chrome DevTools 端口 |
 | `provider` | `muse` | DSH provider 路由 |
 | `displayName` | `Muse（个人版）` | 设置页显示名 |
-| `nodeId` | `dsh-muse-connect` | 每轮附加时间后缀避免冲突 |
+| `nodeId` | `dsh-muse-connect` | 每轮附加随机后缀，和设备显示名对应 |
+| `toolTransport` / `MUSE_CONNECT_TOOL_TRANSPORT` | `structured` | 可显式设为 `native` 使用原生设备模式，重启 DSH 生效 |
 | `nodeDisplayName` | `DSH Muse Connect` | Muse 设备列表中显示名 |
 | `receiptTimeoutMs` | `45000` | 每个工具结果等待网关确认的独立时限 |
+| `cancelTimeoutMs` | `50000` | 立即发起取消，最多等待 50 秒确认。桥端默认最多等待 45 秒清理回合，收到回执即返回 |
 | `maxToolResultChars` | `64000` | 单次工具结果的字符预算，超出时标注并保留首尾 |
 | `queueTimeoutMs` | `300000` | 等待本地桥接受请求的总预算，含账号排队 |
 | `idleTimeoutMs` | `180000` | 接受后无有效进展上限，心跳和警告不续期 |
@@ -298,13 +359,13 @@ npm run test:offline     # 真实 DSH headless + 本地脚本化 pi-native 替�
 - 真实取消：Muse 请求 `pwsh` 后关闭适配器，桥确认 `cancelled=true, status=interrupted, cancel_unconfirmed=false`。
 - 真实运行中复现了线程 grace 期的 `503 account_busy`，新增发送前等待逻辑后下一次请求成功；自动测试覆盖该路径。
 
-## Alpha 限制
+## 已知限制
 
-- 当前模型目录只返回 `auto/auto`，实际底层是 Spark 还是 Wonder、免费或付费套餐、额度扣减均未由网关暴露。
-- 文本在整轮完成后一次交给 DSH，不是逐 token 透传；思考链、用量统计、推理回放未实现。
-- 工具审批由 DSH 正常流程决定；headless 使用测试机器应答器验证允许与拒绝，图形界面的真实点击审批仍待 DSH Web 验收。
-- 单账号；已验证两个并发会话排队和同一回合多个工具顺序调用。真实 Muse 未按提示把两次 read 作为并行 invoke 同时发出；适配器对“首个结果返回前已排队两个 invoke”的行为由自动测试覆盖。Alpha.21 已在 DSH Web 正文生成时点击停止并确认下一轮可用，桥崩溃恢复本版未重测，尚不支持自动更新或原地升级；重新安装需使用新的数据目录。Alpha.20 的 DPAPI 只保护插件密钥记录，账号文件加密需要 Alpha.21 新桥。
-- 个人版设备节点依赖第三方逆向实现，Alpha 不应替换日常安装。
+- 实测模型目录返回 `auto/auto`。底层模型由 Muse 自动选择。账号套餐和周额度以最近一次检测为准。
+- 主对话随正文增量流式输出，实际粒度取决于 Muse 网关事件。辅助请求在整轮完成后交付，命令行的 JSON 输出也可能合并显示。单次扣费依赖上游返回。插件不提供隐藏推理回放。
+- 工具审批由 DSH 控制。使用可信的 DSH 安装，在隔离工作区确认允许和拒绝都生效后，再开放本地工具。
+- 桥具备账号池和租约机制。真实验收覆盖了单账号下两个并发会话排队和同一回合多个工具顺序调用。已用两个模拟账号验证并发占用、第三轮排队及取消隔离。真实双账号和真实并行工具调用仍待验证。
+- 个人版设备节点依赖第三方实现，建议始终使用隔离 profile。升级须手动执行，切换过程会短暂中断服务。
 
 ## 文件
 

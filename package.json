@@ -1,9 +1,10 @@
 {
   "name": "dsh-muse-connect",
-  "version": "0.2.0-alpha.21",
-  "description": "Use a signed-in personal Muse account as a model provider in DeepSeek Harness, with DSH executing its own tools through the Muse device-node bridge.",
+  "version": "0.2.0",
+  "description": "Use a signed-in personal Muse account as a model provider in DeepSeek Harness, with DSH executing its own tools through a local Muse bridge.",
   "author": "sizhe03",
   "license": "MIT",
+  "os": ["win32"],
   "repository": {
     "type": "git",
     "url": "git+https://github.com/sizhe03/dsh-muse-connect.git"
@@ -74,7 +75,7 @@
     "dsh": ">=0.3.0-rc.1 <0.4.0-0"
   },
   "scripts": {
-    "test": "node --test test/*.test.mjs",
+    "test": "node --test --test-concurrency=1 test/*.test.mjs",
     "test:offline": "node test/offline-dsh.mjs"
   },
   "peerDependencies": {

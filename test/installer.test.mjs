@@ -8,6 +8,16 @@ import { vendorDir, venvPython, installBridge, BRIDGE_SOURCE } from '../src/inst
 
 const sha256 = file => createHash('sha256').update(readFileSync(file)).digest('hex').toUpperCase();
 
+test('Windows-only install is declared and rejects unsupported hosts before writing', () => {
+  const metadata = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  assert.deepEqual(metadata.os, ['win32']);
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+  try {
+    Object.defineProperty(process, 'platform', { value: 'linux' });
+    assert.throws(() => installBridge({}), /Windows.*DPAPI/);
+  } finally { Object.defineProperty(process, 'platform', platform); }
+});
+
 test('vendored bridge snapshot is complete, pinned and free of runtime credentials', () => {
   const dir = vendorDir();
   const expected = {
@@ -16,12 +26,13 @@ test('vendored bridge snapshot is complete, pinned and free of runtime credentia
     'account_vault.py': '5C979E9A4EEE8255926CE3B410EF63F02D66FD75BE40CC4AA0D1EF62988E39A9',
     'diagnostics.py': 'B99E3CEEE4A027CADA2D1DD5B9BA92BBB717A66BB9A15F845A6FA11616ED6EFE',
     'store.py': '1FBE4FBFC6EEF928932FFEDF817C7C96441EBC8BE639BD1BCF1BDB8855764149',
-    'app.py': 'F8692D5D87B17E38B3865FB4C0EF4FF31C66E4BF3AA3F9DEF4393CB28B353C55',
+    'app.py': 'C125752079EF4A09B8A864E5FE5FE364D918D1108C8A27CCA7E8B51AF7411C04',
     'config.py': '12E317881439923A6A010D2F0C06EF0CED18FAF7E2890A9030801F523942DF59',
-    'engine.py': 'CE0330D2FD37DF268098732D9B3C7BE9E837408D7DB143D241682D23EA84F893',
-    'pi_native.py': 'E5B5D19D749DC078C2431A6ACC004B7E016FE12A8E7D0AABAB85962C00BF5AF9',
+    'cdp.py': '3FA961A556117A818E57EB6481D342FA9515861134262A8EE2152B434C653F01',
+    'engine.py': '284F7C94A08910D660FBD42146228BC4D742F80E95263FC2AC6DFD378E5928B0',
+    'pi_native.py': '2B2188886886C20D544EF62B413908BE3E3A581AE5542C71525BC436B23D07B2',
     'pi_media.py': '33230370010926EB6B1925D472FD52B0413BB144FF3C8B4ECDF6CA08DFFDF36B',
-    'pi_host.py': 'B8028171BA36EA97CBC2C999727E165F5D83A9F567885FE3B57D33695C2E1A32',
+    'pi_host.py': '6AE847BEF42FF65278DE333A26AA269B9C0EA8FF82D4EF23AD1875A7D6FDC370',
   };
   for (const [name, hash] of Object.entries(expected)) assert.equal(sha256(join(dir, name)), hash, name);
   assert.match(readFileSync(join(dir, 'app.py'), 'utf8'), /_pi_native\.register\(app, globals\(\)\)/);

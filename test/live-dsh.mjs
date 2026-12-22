@@ -7,6 +7,7 @@ import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync,
 import { tmpdir } from 'node:os';
 import { dirname, join, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { loadConfig } from '../src/config.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const project = dirname(here);
@@ -56,7 +57,7 @@ try {
   const [code, signal] = await once(child, 'close').finally(() => clearTimeout(timer));
   summary.durationSeconds = Math.round((Date.now() - started) / 100) / 10;
   summary.exitCode = code; summary.signal = signal || null;
-  summary.acknowledged = /resolved:\s*true/.test(stderr);
+  const acknowledgements = [...stderr.matchAll(/\[dsh-muse-connect\] invoke_ack\s+\{\s*requestId:\s*['"]([^'"]+)['"],\s*response:\s*\{\s*resolved:\s*true\b/g)];
   const events = stdout.trim().split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return { type: 'unparsed', raw: l.slice(0, 200) }; } });
   const calls = events.filter(e => e.type === 'tool_call');
   const results = events.filter(e => e.type === 'tool_result');
@@ -66,11 +67,18 @@ try {
   summary.toolCalls = calls.map(c => ({ tool: c.tool, callId: c.callId }));
   summary.toolResults = results.map(r => ({ callId: r.callId, status: r.status }));
   summary.probeExecuted = Boolean(probeRecord);
+  summary.acknowledged = Boolean(probeRecord && acknowledgements.length === 1 && acknowledgements[0][1] === probeRecord.callId);
   summary.receiptPrefix = probeRecord ? probeRecord.receipt.slice(0, 18) + '…' : null;
-  summary.callIdMatches = Boolean(probeRecord && calls.length === 1 && calls[0].callId === probeRecord.callId);
+  summary.callIdMatches = Boolean(probeRecord && probeRecord.args?.nonce === nonce
+    && calls.length === 1 && calls[0].tool === 'dsh_probe' && calls[0].callId === probeRecord.callId
+    && results.length === 1 && results[0].callId === probeRecord.callId);
   summary.finalContainsReceipt = Boolean(probeRecord && final?.text?.includes(probeRecord.receipt));
   summary.completed = final?.reason?.kind === 'completed';
-  summary.pass = Boolean(code === 0 && !summary.timeout && probeRecord && summary.acknowledged && summary.callIdMatches && summary.finalContainsReceipt && summary.completed && summary.toolResults.length === 1 && summary.toolResults[0].status === 'completed');
+  summary.transport = loadConfig(env).toolTransport;
+  const plans = [...stderr.matchAll(/\[dsh-muse-connect\] structured_call\s+\{\s*id:\s*['"]([^'"]+)['"]/g)];
+  summary.structuredVerified = Boolean(probeRecord && plans.length === 1 && plans[0][1] === probeRecord.callId && acknowledgements.length === 0);
+  const delivered = summary.transport === 'structured' ? summary.structuredVerified : summary.acknowledged;
+  summary.pass = Boolean(code === 0 && !summary.timeout && probeRecord && delivered && summary.callIdMatches && summary.finalContainsReceipt && summary.completed && summary.toolResults.length === 1 && summary.toolResults[0].status === 'completed');
   console.log('LIVE_SUMMARY', JSON.stringify(summary));
 } catch (error) {
   summary.error = error?.code || 'live_test_failed';

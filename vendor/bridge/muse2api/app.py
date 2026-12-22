@@ -2790,6 +2790,13 @@ async def test_account(aid: str, _=Depends(auth)):
                                          acc.get("cookies_exp"), account_id=aid)
                     if quota.get("found"):
                         quota["checked_at"] = int(time.time())
+                        previous = acc.get("quota") or {}
+                        before, after = previous.get("weekly_used_pct"), quota.get("weekly_used_pct")
+                        if (quota.get("weekly_reset") and previous.get("weekly_reset") == quota["weekly_reset"]
+                                and previous.get("checked_at") and 0 < quota["checked_at"] - previous["checked_at"] < 604800
+                                and isinstance(before, (int, float)) and isinstance(after, (int, float))
+                                and 0 <= before <= after <= 100):
+                            quota["weekly_delta"] = round(after - before, 4)
                         store.update_account(aid, quota=quota)
                     else:
                         quota_error = "额度面板未读到有效数据；旧缓存未覆盖"
@@ -3318,10 +3325,13 @@ async def _keepalive_loop():
         await asyncio.to_thread(_check_update_sync, True)
     except Exception:
         pass
-    try:
-        await asyncio.to_thread(_warmup_browser_sync)
-    except Exception as e:  # noqa: BLE001
-        log.warning("【浏览器预热】异常: %s", e)
+    # A managed turn owns its page on another thread. Warming and immediately
+    # closing a page here only blocks model discovery and the first tool turn.
+    if not _managed:
+        try:
+            await asyncio.to_thread(_warmup_browser_sync)
+        except Exception as e:  # noqa: BLE001
+            log.warning("【浏览器预热】异常: %s", e)
     tick = 0
     while True:
         tick += 1
@@ -3650,7 +3660,9 @@ async def _startup():
         CFG.api_key = new_key
         _persist_env("MUSE2API_KEY", new_key)
         log.info("Initial bridge key generated")
-    asyncio.create_task(_keepalive_loop())
+    # Temporary upgrade probes only verify local data and routes.
+    if not (_managed and os.environ.get("MUSE_CONNECT_UPGRADE_PROBE") == "1"):
+        asyncio.create_task(_keepalive_loop())
 
 
 @app.on_event("shutdown")
